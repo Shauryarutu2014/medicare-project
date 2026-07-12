@@ -1,10 +1,10 @@
 import psycopg2
 
 conn = psycopg2.connect(
-    host="dpg-d8jq2kuk1jcs73e1rlk0-a.oregon-postgres.render.com",
-    database="medicare_database",
-    user="medicare_database_user",
-    password="6ssEiOC01LoWdPrSnulD6Ko6vmHrWpaE",
+    host="dpg-d99gs33eo5us738h3u30-a.virginia-postgres.render.com",
+    database="medicare_pfyu",
+    user="medicare_user",
+    password="WicPIOZKDCqdhUbZdYWG7QuGa6HA1Go9",
     port="5432",
     sslmode="require"
 )

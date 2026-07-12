@@ -45,7 +45,7 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("SESSION_SECRET", "medicare-dev-secret-key-2024")
 
 # ── Admin Panel SQLAlchemy DB (SQLite) ─────────────────────────────────────────
-app.config["SQLALCHEMY_DATABASE_URI"] = "postgresql+psycopg2://medicare_database_user:6ssEiOC01LoWdPrSnulD6Ko6vmHrWpaE@dpg-d8jq2kuk1jcs73e1rlk0-a.virginia-postgres.render.com/medicare_database"
+app.config["SQLALCHEMY_DATABASE_URI"] = "postgresql+psycopg2://medicare_user:WicPIOZKDCqdhUbZdYWG7QuGa6HA1Go9@dpg-d99gs33eo5us738h3u30-a.virginia-postgres.render.com/medicare_pfyu?sslmode=require"
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 admin_db = SQLAlchemy(app)
 
@@ -266,19 +266,18 @@ ADMIN_DISPLAY = {
 # ══════════════════════════════════════════════════════════════════════════════
 DATABASE_URL = os.environ.get(
     "DATABASE_URL",
-    "postgresql://medicare_user:d7gaTAaBVVS4c5bGmwvCilMnACC9r6tz@dpg-d85efkgjs32c73aftmbg-a.virginia-postgres.render.com/medicare_f2fm"
+    "postgresql://medicare_user:WicPIOZKDCqdhUbZdYWG7QuGa6HA1Go9@dpg-d99gs33eo5us738h3u30-a.virginia-postgres.render.com/medicare_pfyu?sslmode=require"
 )
 
 def get_db():
-    conn = psycopg2.connect(
-        host="dpg-d8jq2kuk1jcs73e1rlk0-a.oregon-postgres.render.com",
-        database="medicare_database",
-        user="medicare_database_user",
-        password="6ssEiOC01LoWdPrSnulD6Ko6vmHrWpaE",
+    return psycopg2.connect(
+        host="dpg-d99gs33eo5us738h3u30-a.virginia-postgres.render.com",
+        database="medicare_pfyu",
+        user="medicare_user",
+        password="WicPIOZKDCqdhUbZdYWG7QuGa6HA1Go9",
         port="5432",
         sslmode="require"
     )
-    return conn
 
 def init_db():
     conn = get_db()
@@ -2954,4 +2953,4 @@ if __name__ == "__main__":
         admin_db.create_all()
         seed_admin_panel()
     port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port, debug=False)
+    app.run(host="0.0.0.0", port=port, debug=True)

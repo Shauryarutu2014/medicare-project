@@ -1,7 +1,7 @@
 import json
 import psycopg2
 
-DATABASE_URL = "postgresql://medicare_database_user:6ssEiOC01LoWdPrSnulD6Ko6vmHrWpaE@dpg-d8jq2kuk1jcs73e1rlk0-a.virginia-postgres.render.com/medicare_database"
+DATABASE_URL = "postgresql://medicare_user:WicPIOZKDCqdhUbZdYWG7QuGa6HA1Go9@dpg-d99gs33eo5us738h3u30-a.virginia-postgres.render.com/medicare_pfyu?sslmode=require"
 
 # connect database
 conn = psycopg2.connect(DATABASE_URL)
@@ -20,7 +20,7 @@ CREATE TABLE IF NOT EXISTS medicines (
 """)
 
 # open json file
-with open("medicines.json", "r") as file:
+with open("data/medicines.json", "r", encoding="utf-8") as file:
     data = json.load(file)
 
 # insert into database

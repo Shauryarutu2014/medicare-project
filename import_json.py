@@ -1,7 +1,7 @@
 import json
 import psycopg2
 
-DATABASE_URL = "postgresql://medicare_user:WicPIOZKDCqdhUbZdYWG7QuGa6HA1Go9@dpg-d99gs33eo5us738h3u30-a.virginia-postgres.render.com/medicare_pfyu?sslmode=require"
+DATABASE_URL = "postgresql://medicare:pMtKL2WDNW3OLTRw3nRwn5p0BfVvitQW@dpg-d9s0fff40ujc73ccm14g-a.virginia-postgres.render.com:5432/medicare_gfdx?sslmode=require"
 
 # connect database
 conn = psycopg2.connect(DATABASE_URL)

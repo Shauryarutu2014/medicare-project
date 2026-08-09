@@ -32,6 +32,8 @@
         <li><a href="{{ url_for('health_tips') }}" class="nav-link {% if request.endpoint == 'health_tips' %}active{% endif %}">Health Tips</a></li>
         <li><a href="{{ url_for('yoga') }}"        class="nav-link {% if request.endpoint == 'yoga' %}active{% endif %}">Yoga</a></li>
         <li><a href="{{ url_for('medicine') }}"    class="nav-link {% if request.endpoint == 'medicine' %}active{% endif %}">Medicine</a></li>
+        <li><a href="{{ url_for('find_doctors') }}" class="nav-link {% if request.endpoint in ['find_doctors','doctor_detail','book_appointment','my_appointments'] %}active{% endif %}">Find Doctor</a></li>
+        <li><a href="{{ url_for('patient_profile') }}" class="nav-link {% if request.endpoint in ['patient_profile','patient_profile_edit'] %}active{% endif %}">My Profile</a></li>
         <li>
           <span class="nav-user">
             <span class="user-avatar">{{ session.username[0].upper() }}</span>
@@ -39,9 +41,19 @@
           </span>
         </li>
         <li><a href="{{ url_for('logout') }}" class="nav-btn nav-btn-outline">Logout</a></li>
+      {% elif session.get('doctor_id') %}
+        <li><a href="{{ url_for('doctor_dashboard') }}" class="nav-link {% if request.endpoint == 'doctor_dashboard' %}active{% endif %}">My Dashboard</a></li>
+        <li>
+          <span class="nav-user">
+            <span class="user-avatar">{{ session.doctor_name[0].upper() if session.doctor_name else 'D' }}</span>
+            Dr. {{ session.doctor_name }}
+          </span>
+        </li>
+        <li><a href="{{ url_for('doctor_logout') }}" class="nav-btn nav-btn-outline">Logout</a></li>
       {% else %}
         <li><a href="{{ url_for('signin') }}"  class="nav-btn nav-btn-outline">Sign In</a></li>
         <li><a href="{{ url_for('signup') }}"  class="nav-btn nav-btn-primary">Sign Up</a></li>
+        <li><a href="{{ url_for('doctor_login') }}" class="nav-link" style="font-size:.88rem">Doctor Portal</a></li>
       {% endif %}
     </ul>
   </div>

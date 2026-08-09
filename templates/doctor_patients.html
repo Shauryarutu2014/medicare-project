@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}My Patients — Medicare Doctor Panel{% endblock %}
+
+{% block extra_head %}
+<style>
+.pt-section { padding: 40px 0 80px; min-height: 100vh; background: #f8fafc; }
+.pt-container { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+
+/* Header */
+.pt-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; margin-bottom: 28px; }
+.pt-header h1 { font-size: 1.6rem; font-weight: 800; color: #1e293b; margin: 0; }
+.pt-header p  { color: #64748b; margin: 4px 0 0; font-size: .9rem; }
+.back-link { display: inline-flex; align-items: center; gap: 6px; color: #4f46e5; font-weight: 600; text-decoration: none; font-size: .9rem; }
+.back-link:hover { text-decoration: underline; }
+
+/* Toolbar */
+.pt-toolbar { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; align-items: center; }
+.pt-search { flex: 1; min-width: 220px; padding: 9px 14px; border: 1.5px solid #e2e8f0; border-radius: 10px; font-size: .92rem; color: #1e293b; background: #fff; }
+.pt-search:focus { outline: none; border-color: #4f46e5; }
+.pt-sort { padding: 9px 14px; border: 1.5px solid #e2e8f0; border-radius: 10px; font-size: .9rem; background: #fff; color: #374151; cursor: pointer; }
+.pt-sort:focus { outline: none; border-color: #4f46e5; }
+.btn-search { background: #4f46e5; color: #fff; border: none; border-radius: 10px; padding: 9px 20px; font-size: .9rem; font-weight: 700; cursor: pointer; }
+.btn-search:hover { background: #4338ca; }
+
+/* Card */
+.pt-card { background: #fff; border-radius: 16px; box-shadow: 0 2px 14px rgba(0,0,0,.07); overflow: hidden; }
+.pt-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.pt-table th { background: #f8fafc; color: #64748b; font-weight: 700; padding: 12px 16px; text-align: left; border-bottom: 1.5px solid #e2e8f0; font-size: .78rem; text-transform: uppercase; letter-spacing: .05em; }
+.pt-table td { padding: 14px 16px; border-bottom: 1px solid #f1f5f9; color: #374151; vertical-align: middle; }
+.pt-table tr:last-child td { border-bottom: none; }
+.pt-table tr:hover td { background: #f8fafc; }
+
+/* Badges */
+.badge-new      { display:inline-block; padding:3px 10px; border-radius:20px; font-size:.75rem; font-weight:700; background:#dbeafe; color:#1d4ed8; }
+.badge-existing { display:inline-block; padding:3px 10px; border-radius:20px; font-size:.75rem; font-weight:700; background:#dcfce7; color:#166534; }
+
+/* Reg number */
+.reg-tag { font-family: monospace; font-size: .85rem; font-weight: 700; color: #4f46e5; background: #ede9fe; padding: 2px 8px; border-radius: 6px; }
+
+/* View button */
+.btn-view { background: linear-gradient(135deg,#4f46e5,#7c3aed); color: #fff; border: none; border-radius: 8px; padding: 6px 16px; font-size: .82rem; font-weight: 700; text-decoration: none; display: inline-block; }
+.btn-view:hover { opacity: .88; color: #fff; }
+
+/* Empty */
+.empty-msg { padding: 48px; text-align: center; color: #94a3b8; }
+.empty-msg p { font-size: 1rem; margin: 0; }
+
+@media(max-width:768px){ .pt-table{font-size:.78rem;} .pt-table th,.pt-table td{padding:10px 10px;} }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="pt-section">
+  <div class="pt-container">
+
+    <div class="pt-header">
+      <div>
+        <a href="{{ url_for('doctor_dashboard') }}" class="back-link">← Back to Dashboard</a>
+        <h1 style="margin-top:8px;">👥 My Patients</h1>
+        <p>Patients who have appointments with you — sorted by last visit.</p>
+      </div>
+      <div style="font-size:.9rem;color:#64748b;font-weight:600;">
+        Total: <strong style="color:#4f46e5;">{{ patients|length }}</strong>
+      </div>
+    </div>
+
+    <!-- Search & Sort -->
+    <form method="GET" class="pt-toolbar">
+      <input type="text" name="search" class="pt-search"
+             placeholder="Search by name, mobile, or registration no…"
+             value="{{ search }}" />
+      <select name="sort" class="pt-sort">
+        <option value="last_visit"   {% if sort == 'last_visit'   %}selected{% endif %}>Sort: Last Visit</option>
+        <option value="name"         {% if sort == 'name'         %}selected{% endif %}>Sort: Name</option>
+        <option value="reg_number"   {% if sort == 'reg_number'   %}selected{% endif %}>Sort: Reg. Number</option>
+      </select>
+      <button type="submit" class="btn-search">🔍 Search</button>
+      {% if search %}
+      <a href="{{ url_for('doctor_patients') }}" style="color:#64748b;font-size:.88rem;font-weight:600;align-self:center;">✕ Clear</a>
+      {% endif %}
+    </form>
+
+    <div class="pt-card">
+      {% if patients %}
+      <table class="pt-table">
+        <thead>
+          <tr>
+            <th>Reg. No.</th>
+            <th>Patient Name</th>
+            <th>Age / Gender</th>
+            <th>Mobile</th>
+            <th>Last Visit</th>
+            <th>Total Visits</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for p in patients %}
+          <tr>
+            <td><span class="reg-tag">{{ p.reg_number }}</span></td>
+            <td><strong>{{ p.name }}</strong></td>
+            <td>
+              {% if p.age %}{{ p.age }} yrs{% else %}—{% endif %}
+              {% if p.gender != '—' %} · {{ p.gender }}{% endif %}
+            </td>
+            <td>{{ p.mobile }}</td>
+            <td>{{ p.last_visit.strftime('%d %b %Y') }}</td>
+            <td style="text-align:center;font-weight:700;color:#4f46e5;">{{ p.total_visits }}</td>
+            <td>
+              {% if p.status == 'New' %}
+                <span class="badge-new">New</span>
+              {% else %}
+                <span class="badge-existing">Existing</span>
+              {% endif %}
+            </td>
+            <td>
+              <a href="{{ url_for('doctor_patient_detail', patient_id=p.id) }}" class="btn-view">View →</a>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="empty-msg">
+        {% if search %}
+          <p>No patients found for "<strong>{{ search }}</strong>".</p>
+        {% else %}
+          <p>No patients yet. Patients will appear here once appointments are completed.</p>
+        {% endif %}
+      </div>
+      {% endif %}
+    </div>
+
+  </div>
+</section>
+{% endblock %}

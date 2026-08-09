@@ -1,0 +1,196 @@
+{% extends "base.html" %}
+{% block title %}Appointment Booked — Medicare{% endblock %}
+
+{% block extra_head %}
+<style>
+.success-section {
+  min-height: 100vh;
+  background: linear-gradient(135deg, #f0fdf4, #dcfce7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 20px;
+}
+.success-card {
+  background: #fff;
+  border-radius: 24px;
+  box-shadow: 0 8px 40px rgba(22,163,74,.15);
+  max-width: 540px;
+  width: 100%;
+  padding: 48px 44px 40px;
+  text-align: center;
+  animation: popIn .4s cubic-bezier(.175,.885,.32,1.275) both;
+}
+@keyframes popIn {
+  from { opacity: 0; transform: scale(.88) translateY(20px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+.success-icon {
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #16a34a, #4ade80);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 24px;
+  font-size: 2.6rem;
+  box-shadow: 0 4px 20px rgba(22,163,74,.35);
+}
+.success-title {
+  font-size: 1.75rem;
+  font-weight: 800;
+  color: #15803d;
+  margin: 0 0 8px;
+}
+.success-subtitle {
+  color: #64748b;
+  font-size: .98rem;
+  margin: 0 0 32px;
+}
+.appt-details {
+  background: #f0fdf4;
+  border: 1.5px solid #bbf7d0;
+  border-radius: 14px;
+  padding: 22px 24px;
+  text-align: left;
+  margin-bottom: 32px;
+}
+.detail-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid #dcfce7;
+  font-size: .92rem;
+  color: #374151;
+}
+.detail-row:last-child { border-bottom: none; }
+.detail-icon { font-size: 1.1rem; flex-shrink: 0; width: 24px; text-align: center; }
+.detail-label { font-weight: 600; color: #15803d; min-width: 100px; }
+.detail-value { color: #1e293b; font-weight: 500; }
+.status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #fef9c3;
+  color: #92400e;
+  border: 1px solid #fde68a;
+  border-radius: 20px;
+  padding: 3px 12px;
+  font-size: .8rem;
+  font-weight: 700;
+}
+.success-actions {
+  display: flex;
+  gap: 12px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.btn-primary-action {
+  background: linear-gradient(135deg, #16a34a, #22c55e);
+  color: #fff;
+  border: none;
+  border-radius: 12px;
+  padding: 12px 28px;
+  font-size: .95rem;
+  font-weight: 700;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  transition: opacity .2s;
+}
+.btn-primary-action:hover { opacity: .88; color: #fff; text-decoration: none; }
+.btn-secondary-action {
+  background: #f1f5f9;
+  color: #475569;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px 28px;
+  font-size: .95rem;
+  font-weight: 700;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  transition: background .2s;
+}
+.btn-secondary-action:hover { background: #e2e8f0; color: #1e293b; text-decoration: none; }
+.note-text {
+  font-size: .82rem;
+  color: #94a3b8;
+  margin-top: 20px;
+  line-height: 1.5;
+}
+@media(max-width:540px){ .success-card{padding:32px 20px 28px;} .success-actions{flex-direction:column;} }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="success-section">
+  <div class="success-card">
+
+    <div class="success-icon">✅</div>
+
+    <h1 class="success-title">Appointment Booked!</h1>
+    <p class="success-subtitle">
+      Your appointment request has been sent to <strong>Dr. {{ doctor.full_name }}</strong>.<br>
+      You will be notified once the doctor approves.
+    </p>
+
+    <!-- Appointment Details -->
+    <div class="appt-details">
+      <div class="detail-row">
+        <span class="detail-icon">👨‍⚕️</span>
+        <span class="detail-label">Doctor</span>
+        <span class="detail-value">Dr. {{ doctor.full_name }}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-icon">🏥</span>
+        <span class="detail-label">Specialization</span>
+        <span class="detail-value">{{ doctor.specialization }}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-icon">📅</span>
+        <span class="detail-label">Date</span>
+        <span class="detail-value">{{ appt_date.strftime('%A, %d %B %Y') }}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-icon">🕐</span>
+        <span class="detail-label">Time</span>
+        <span class="detail-value">{{ appt_time }}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-icon">💬</span>
+        <span class="detail-label">Type</span>
+        <span class="detail-value">{{ consultation_type }}</span>
+      </div>
+      <div class="detail-row">
+        <span class="detail-icon">📋</span>
+        <span class="detail-label">Status</span>
+        <span class="detail-value">
+          <span class="status-badge">⏳ Pending Doctor Approval</span>
+        </span>
+      </div>
+    </div>
+
+    <!-- Actions -->
+    <div class="success-actions">
+      <a href="{{ url_for('my_appointments') }}" class="btn-primary-action">
+        📋 View My Appointments
+      </a>
+      <a href="{{ url_for('find_doctors') }}" class="btn-secondary-action">
+        🔍 Find Another Doctor
+      </a>
+    </div>
+
+    <p class="note-text">
+      A notification has been sent to you and the doctor.<br>
+      Please check <em>My Appointments</em> for status updates.
+    </p>
+
+  </div>
+</section>
+{% endblock %}

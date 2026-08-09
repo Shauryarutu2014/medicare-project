@@ -1,0 +1,177 @@
+{% extends "admin/base.html" %}
+{% block title %}Doctor Management — AdminPanel{% endblock %}
+{% block page_title %}Doctor Management{% endblock %}
+
+{% block top_actions %}
+<span style="font-size:.85rem;color:#64748b">{{ counts.pending }} pending approval</span>
+{% endblock %}
+
+{% block head %}
+<style>
+.status-tabs { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+.status-tab { padding: 6px 16px; border-radius: 20px; font-size: .82rem; font-weight: 700; text-decoration: none; border: 1.5px solid transparent; transition: all .15s; }
+.status-tab.all { background: #e0e7ff; color: #3730a3; }
+.status-tab.all.active, .status-tab.all:hover { background: #4f46e5; color: #fff; }
+.status-tab.pending { background: #fef9c3; color: #92400e; }
+.status-tab.pending.active, .status-tab.pending:hover { background: #f59e0b; color: #fff; }
+.status-tab.approved { background: #dcfce7; color: #166534; }
+.status-tab.approved.active, .status-tab.approved:hover { background: #16a34a; color: #fff; }
+.status-tab.rejected { background: #fee2e2; color: #991b1b; }
+.status-tab.rejected.active, .status-tab.rejected:hover { background: #ef4444; color: #fff; }
+.count-pill { display: inline-block; background: rgba(255,255,255,.35); border-radius: 12px; padding: 1px 7px; font-size: .75rem; margin-left: 4px; }
+
+.filter-row { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 20px; align-items: flex-end; }
+.filter-row input, .filter-row select { padding: 8px 12px; border: 1.5px solid var(--border); border-radius: 8px; font-size: .85rem; background: #fff; color: var(--text); }
+.filter-row input:focus, .filter-row select:focus { outline: none; border-color: var(--primary); }
+.btn-filter-sm { background: var(--primary); color: #fff; border: none; border-radius: 8px; padding: 8px 18px; font-size: .85rem; font-weight: 600; cursor: pointer; }
+.btn-clear-sm { background: var(--surface); color: var(--text-muted); border: 1.5px solid var(--border); border-radius: 8px; padding: 8px 14px; font-size: .85rem; font-weight: 600; cursor: pointer; text-decoration: none; }
+
+.doctors-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.doctors-table th { background: var(--surface); color: var(--text-muted); font-weight: 700; padding: 10px 14px; text-align: left; border-bottom: 1.5px solid var(--border); font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; white-space: nowrap; }
+.doctors-table td { padding: 13px 14px; border-bottom: 1px solid var(--border); color: var(--text); vertical-align: middle; }
+.doctors-table tr:hover td { background: var(--surface); }
+.badge { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: .76rem; font-weight: 700; }
+.badge-pending { background: #fef9c3; color: #92400e; }
+.badge-approved { background: #dcfce7; color: #166534; }
+.badge-rejected { background: #fee2e2; color: #991b1b; }
+
+.doc-name-cell { display: flex; gap: 10px; align-items: center; }
+.doc-mini-av { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; flex-shrink: 0; }
+.doc-mini-placeholder { width: 36px; height: 36px; border-radius: 50%; background: #e0e7ff; display: flex; align-items: center; justify-content: center; font-size: 1.1rem; flex-shrink: 0; }
+.doc-name { font-weight: 700; color: var(--text); font-size: .9rem; }
+.doc-reg { font-size: .75rem; color: var(--text-muted); }
+
+.actions-cell { display: flex; gap: 6px; flex-wrap: wrap; }
+.btn-approve { background: #16a34a; color: #fff; border: none; border-radius: 6px; padding: 5px 12px; font-size: .78rem; font-weight: 700; cursor: pointer; }
+.btn-approve:hover { background: #15803d; }
+.btn-reject { background: #dc2626; color: #fff; border: none; border-radius: 6px; padding: 5px 12px; font-size: .78rem; font-weight: 700; cursor: pointer; }
+.btn-reject:hover { background: #b91c1c; }
+.btn-edit-sm { background: #4f46e5; color: #fff; border: none; border-radius: 6px; padding: 5px 12px; font-size: .78rem; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-block; }
+.btn-edit-sm:hover { background: #4338ca; }
+.btn-delete { background: #f1f5f9; color: #ef4444; border: 1.5px solid #fecaca; border-radius: 6px; padding: 5px 10px; font-size: .78rem; font-weight: 700; cursor: pointer; }
+.btn-delete:hover { background: #fee2e2; }
+.btn-view-sm { background: #f0fdf4; color: #16a34a; border: 1.5px solid #bbf7d0; border-radius: 6px; padding: 5px 10px; font-size: .78rem; font-weight: 700; cursor: pointer; text-decoration: none; display: inline-block; }
+
+.empty-row td { text-align: center; padding: 48px; color: var(--text-muted); font-size: .95rem; }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<!-- Status Tabs -->
+<div class="status-tabs">
+  <a href="{{ url_for('admin_doctors') }}" class="status-tab all {% if not filters.status %}active{% endif %}">
+    All <span class="count-pill">{{ counts.total }}</span>
+  </a>
+  <a href="{{ url_for('admin_doctors', status='pending') }}" class="status-tab pending {% if filters.status == 'pending' %}active{% endif %}">
+    Pending <span class="count-pill">{{ counts.pending }}</span>
+  </a>
+  <a href="{{ url_for('admin_doctors', status='approved') }}" class="status-tab approved {% if filters.status == 'approved' %}active{% endif %}">
+    Approved <span class="count-pill">{{ counts.approved }}</span>
+  </a>
+  <a href="{{ url_for('admin_doctors', status='rejected') }}" class="status-tab rejected {% if filters.status == 'rejected' %}active{% endif %}">
+    Rejected <span class="count-pill">{{ counts.rejected }}</span>
+  </a>
+</div>
+
+<!-- Filters -->
+<div class="card" style="margin-bottom:20px">
+  <div class="card-content" style="padding:16px 20px">
+    <form method="GET" class="filter-row">
+      {% if filters.status %}<input type="hidden" name="status" value="{{ filters.status }}" />{% endif %}
+      <input type="text" name="search" value="{{ filters.search }}" placeholder="Search name, email, reg. no." style="min-width:220px" />
+      <select name="specialization">
+        <option value="">All Specializations</option>
+        {% for sp in specializations %}
+        <option value="{{ sp }}" {% if filters.specialization == sp %}selected{% endif %}>{{ sp }}</option>
+        {% endfor %}
+      </select>
+      <select name="city">
+        <option value="">All Cities</option>
+        {% for c in cities %}
+        <option value="{{ c }}" {% if filters.city == c %}selected{% endif %}>{{ c }}</option>
+        {% endfor %}
+      </select>
+      <select name="state">
+        <option value="">All States</option>
+        {% for s in states %}
+        <option value="{{ s }}" {% if filters.state == s %}selected{% endif %}>{{ s }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="btn-filter-sm">Search</button>
+      <a href="{{ url_for('admin_doctors') }}" class="btn-clear-sm">Clear</a>
+    </form>
+  </div>
+</div>
+
+<!-- Table -->
+<div class="card">
+  <div class="card-content" style="padding:0">
+    <table class="doctors-table">
+      <thead>
+        <tr>
+          <th>Doctor</th>
+          <th>Specialization</th>
+          <th>Hospital</th>
+          <th>City</th>
+          <th>State</th>
+          <th>Fee</th>
+          <th>Status</th>
+          <th>Registered</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% if doctors %}
+        {% for doc in doctors %}
+        <tr>
+          <td>
+            <div class="doc-name-cell">
+              {% if doc.profile_photo %}
+                <img src="{{ url_for('static', filename=doc.profile_photo) }}" class="doc-mini-av" alt="Dr." />
+              {% else %}
+                <div class="doc-mini-placeholder">👨‍⚕️</div>
+              {% endif %}
+              <div>
+                <div class="doc-name">Dr. {{ doc.full_name }}</div>
+                <div class="doc-reg">{{ doc.registration_number }}</div>
+              </div>
+            </div>
+          </td>
+          <td>{{ doc.specialization }}</td>
+          <td>{{ doc.hospital_name }}</td>
+          <td>{{ doc.city }}</td>
+          <td>{{ doc.state }}</td>
+          <td>₹{{ doc.consultation_fee }}</td>
+          <td><span class="badge badge-{{ doc.status }}">{{ doc.status|title }}</span></td>
+          <td>{{ doc.created_at.strftime('%d %b %Y') if doc.created_at else '—' }}</td>
+          <td>
+            <div class="actions-cell">
+              <a href="{{ url_for('admin_doctor_detail', doctor_id=doc.id) }}" class="btn-view-sm">View</a>
+              <a href="{{ url_for('admin_edit_doctor', doctor_id=doc.id) }}" class="btn-edit-sm">Edit</a>
+              {% if doc.status != 'approved' %}
+              <form method="POST" action="{{ url_for('admin_approve_doctor', doctor_id=doc.id) }}" style="display:inline">
+                <button type="submit" class="btn-approve">Approve</button>
+              </form>
+              {% endif %}
+              {% if doc.status != 'rejected' %}
+              <form method="POST" action="{{ url_for('admin_reject_doctor', doctor_id=doc.id) }}" style="display:inline">
+                <button type="submit" class="btn-reject">Reject</button>
+              </form>
+              {% endif %}
+              <form method="POST" action="{{ url_for('admin_delete_doctor', doctor_id=doc.id) }}" style="display:inline"
+                    onsubmit="return confirm('Delete Dr. {{ doc.full_name }}? This cannot be undone.')">
+                <button type="submit" class="btn-delete">🗑</button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% endfor %}
+        {% else %}
+        <tr class="empty-row"><td colspan="9">No doctors found matching the current filters.</td></tr>
+        {% endif %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

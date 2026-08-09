@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% block title %}Edit My Profile — Medicare{% endblock %}
+
+{% block extra_head %}
+<style>
+.ppe-section { padding: 40px 0 70px; min-height: 100vh; background: #f8fafc; }
+.ppe-container { max-width: 820px; margin: 0 auto; padding: 0 20px; }
+.back-link { display:inline-flex;align-items:center;gap:6px;color:#4f46e5;font-weight:600;text-decoration:none;font-size:.9rem;margin-bottom:20px; }
+.back-link:hover { text-decoration:underline; }
+
+.ppe-card { background:#fff;border-radius:18px;box-shadow:0 4px 24px rgba(0,0,0,.08);overflow:hidden; }
+.ppe-title { background:linear-gradient(135deg,#4f46e5,#7c3aed);padding:22px 32px;color:#fff; }
+.ppe-title h1 { margin:0;font-size:1.25rem;font-weight:800; }
+.ppe-title p  { margin:5px 0 0;opacity:.85;font-size:.88rem; }
+.ppe-body { padding:28px 32px; }
+
+.section-sep { font-size:.72rem;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:.08em;padding:12px 0 8px;border-bottom:1px solid #f1f5f9;margin-bottom:16px; }
+.fg   { display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px; }
+.fg-3 { display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px;margin-bottom:16px; }
+.fc   { grid-column:1/-1; }
+
+.ff { }
+.ff label { display:block;font-size:.82rem;font-weight:700;color:#374151;margin-bottom:5px; }
+.ff label .req { color:#ef4444;margin-left:2px; }
+.ff input,.ff select {
+  width:100%;padding:9px 13px;border:1.5px solid #e2e8f0;border-radius:9px;
+  font-size:.9rem;color:#1e293b;background:#f8fafc;box-sizing:border-box;
+  font-family:inherit;transition:border-color .2s;
+}
+.ff input:focus,.ff select:focus { outline:none;border-color:#4f46e5;background:#fff; }
+.ff .hint { font-size:.73rem;color:#94a3b8;margin-top:3px; }
+
+.ppe-actions { display:flex;gap:12px;justify-content:flex-end;border-top:1px solid #f1f5f9;padding:18px 32px; }
+.btn-cancel { background:#f1f5f9;color:#374151;border:none;border-radius:10px;padding:11px 24px;font-size:.9rem;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block; }
+.btn-cancel:hover { background:#e2e8f0;color:#374151; }
+.btn-save { background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;border:none;border-radius:10px;padding:11px 28px;font-size:.9rem;font-weight:700;cursor:pointer; }
+.btn-save:hover { opacity:.88; }
+
+.read-only-note { background:#f0fdf4;border:1.5px solid #bbf7d0;border-radius:10px;padding:12px 18px;margin-bottom:20px;font-size:.85rem;color:#166534; }
+
+@media(max-width:640px){ .fg,.fg-3{grid-template-columns:1fr;} .ppe-body{padding:20px 18px;} .ppe-actions{flex-direction:column;padding:14px 18px;} }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="ppe-section">
+  <div class="ppe-container">
+
+    <a href="{{ url_for('patient_profile') }}" class="back-link">← Back to Profile</a>
+
+    <div class="ppe-card">
+      <div class="ppe-title">
+        <h1>✏️ Edit My Profile</h1>
+        <p>Update your medical and personal information. All details are stored securely.</p>
+      </div>
+
+      <form method="POST" action="{{ url_for('patient_profile_edit') }}">
+        <div class="ppe-body">
+
+          <div class="read-only-note">
+            🔒 Your <strong>Username</strong>, <strong>Email</strong>, and <strong>Registration Number</strong> cannot be changed here. Contact support if needed.
+          </div>
+
+          <div class="section-sep">👤 Personal Details</div>
+          <div class="fg">
+            <div class="ff">
+              <label>Date of Birth</label>
+              <input type="date" name="dob" max="{{ today_date }}"
+                     value="{{ user.dob.strftime('%Y-%m-%d') if user and user.dob else '' }}" />
+              <div class="hint">Age will be calculated automatically.</div>
+            </div>
+            <div class="ff">
+              <label>Gender</label>
+              <select name="gender">
+                <option value="">-- Select --</option>
+                <option {% if user and user.gender == 'Male' %}selected{% endif %}>Male</option>
+                <option {% if user and user.gender == 'Female' %}selected{% endif %}>Female</option>
+                <option {% if user and user.gender == 'Other' %}selected{% endif %}>Other</option>
+              </select>
+            </div>
+            <div class="ff fc">
+              <label>Mobile Number</label>
+              <input type="tel" name="mobile" placeholder="10-digit mobile"
+                     value="{{ user.mobile if user and user.mobile else '' }}" />
+            </div>
+          </div>
+
+          <div class="section-sep">🏠 Residential Address</div>
+          <div class="fg">
+            <div class="ff fc">
+              <label>Complete Address</label>
+              <input type="text" name="address" placeholder="House, Street, Area…"
+                     value="{{ user.address if user and user.address else '' }}" />
+            </div>
+            <div class="ff">
+              <label>State</label>
+              <select name="state">
+                <option value="">-- Select State --</option>
+                {% set states = ['Andhra Pradesh','Arunachal Pradesh','Assam','Bihar','Chhattisgarh',
+                  'Goa','Gujarat','Haryana','Himachal Pradesh','Jharkhand','Karnataka','Kerala',
+                  'Madhya Pradesh','Maharashtra','Manipur','Meghalaya','Mizoram','Nagaland',
+                  'Odisha','Punjab','Rajasthan','Sikkim','Tamil Nadu','Telangana','Tripura',
+                  'Uttar Pradesh','Uttarakhand','West Bengal','Andaman and Nicobar Islands',
+                  'Chandigarh','Dadra and Nagar Haveli and Daman and Diu','Delhi',
+                  'Jammu and Kashmir','Ladakh','Lakshadweep','Puducherry'] %}
+                {% for s in states %}
+                <option {% if user and user.state == s %}selected{% endif %}>{{ s }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="ff">
+              <label>District</label>
+              <input type="text" name="district" placeholder="District"
+                     value="{{ user.district if user and user.district else '' }}" />
+            </div>
+            <div class="ff">
+              <label>City / Town</label>
+              <input type="text" name="city" placeholder="City"
+                     value="{{ user.city if user and user.city else '' }}" />
+            </div>
+            <div class="ff">
+              <label>PIN Code</label>
+              <input type="text" name="pincode" placeholder="6-digit PIN" maxlength="6" inputmode="numeric"
+                     value="{{ user.pincode if user and user.pincode else '' }}" />
+            </div>
+          </div>
+
+          <div class="section-sep">🩸 Medical Details</div>
+          <div class="fg">
+            <div class="ff">
+              <label>Blood Group</label>
+              <select name="blood_group">
+                <option value="">-- Select --</option>
+                {% for bg in ['A+','A-','B+','B-','AB+','AB-','O+','O-'] %}
+                <option value="{{ bg }}" {% if user and user.blood_group == bg %}selected{% endif %}>{{ bg }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+
+          <div class="section-sep">🆘 Emergency Contact</div>
+          <div class="fg">
+            <div class="ff">
+              <label>Contact Person Name</label>
+              <input type="text" name="emergency_contact_name" placeholder="Full name"
+                     value="{{ user.emergency_contact_name if user and user.emergency_contact_name else '' }}" />
+            </div>
+            <div class="ff">
+              <label>Relationship</label>
+              <select name="emergency_contact_relationship">
+                <option value="">-- Select --</option>
+                {% for r in ['Parent','Spouse','Sibling','Child','Friend','Guardian','Other'] %}
+                <option {% if user and user.emergency_contact_relationship == r %}selected{% endif %}>{{ r }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="ff fc">
+              <label>Emergency Contact Mobile</label>
+              <input type="tel" name="emergency_contact_number" placeholder="10-digit number"
+                     value="{{ user.emergency_contact_number if user and user.emergency_contact_number else '' }}" />
+            </div>
+          </div>
+
+        </div><!-- /ppe-body -->
+
+        <div class="ppe-actions">
+          <a href="{{ url_for('patient_profile') }}" class="btn-cancel">Cancel</a>
+          <button type="submit" class="btn-save">💾 Save Changes</button>
+        </div>
+      </form>
+    </div>
+
+  </div>
+</section>
+{% endblock %}

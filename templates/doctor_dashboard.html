@@ -1,0 +1,337 @@
+{% extends "base.html" %}
+{% block title %}Doctor Dashboard — Medicare{% endblock %}
+
+{% block extra_head %}
+<style>
+.doc-dash { padding: 40px 0 80px; min-height: 100vh; background: #f8fafc; }
+.doc-dash-container { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+
+/* Header */
+.doc-header { display: flex; align-items: center; gap: 20px; background: linear-gradient(135deg,#4f46e5,#7c3aed); border-radius: 18px; padding: 28px 32px; color: #fff; margin-bottom: 32px; }
+.doc-avatar { width: 80px; height: 80px; border-radius: 50%; object-fit: cover; border: 3px solid rgba(255,255,255,.4); flex-shrink: 0; }
+.doc-avatar-placeholder { width: 80px; height: 80px; border-radius: 50%; background: rgba(255,255,255,.2); display: flex; align-items: center; justify-content: center; font-size: 2.2rem; flex-shrink: 0; }
+.doc-header-info h1 { font-size: 1.7rem; font-weight: 800; margin: 0 0 4px; }
+.doc-header-info p { opacity: .85; margin: 0; font-size: .95rem; }
+.doc-header-actions { margin-left: auto; display: flex; gap: 10px; flex-wrap: wrap; }
+.btn-outline-white { background: rgba(255,255,255,.15); border: 1.5px solid rgba(255,255,255,.5); color: #fff; border-radius: 8px; padding: 8px 18px; font-size: .9rem; font-weight: 600; text-decoration: none; cursor: pointer; transition: background .2s; position: relative; }
+.btn-outline-white:hover { background: rgba(255,255,255,.28); }
+.notif-badge { background: #ef4444; color: #fff; border-radius: 50%; width: 16px; height: 16px; font-size: .65rem; font-weight: 900; display: inline-flex; align-items: center; justify-content: center; position: absolute; top: -5px; right: -5px; }
+
+/* Stats */
+.doc-stats { display: grid; grid-template-columns: repeat(4,1fr); gap: 16px; margin-bottom: 32px; }
+.doc-stat-card { background: #fff; border-radius: 14px; padding: 20px 22px; box-shadow: 0 2px 12px rgba(0,0,0,.06); }
+.doc-stat-num { font-size: 2rem; font-weight: 800; color: #4f46e5; }
+.doc-stat-label { font-size: .85rem; color: #64748b; font-weight: 600; margin-top: 2px; }
+
+/* Sections */
+.doc-section { background: #fff; border-radius: 14px; box-shadow: 0 2px 12px rgba(0,0,0,.06); margin-bottom: 24px; overflow: hidden; }
+.doc-section-header { padding: 18px 24px 14px; border-bottom: 1px solid #f1f5f9; display: flex; align-items: center; gap: 10px; }
+.doc-section-header h2 { font-size: 1.05rem; font-weight: 700; color: #1e293b; margin: 0; }
+.doc-section-body { padding: 0; }
+
+/* Table */
+.appt-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.appt-table th { background: #f8fafc; color: #64748b; font-weight: 600; padding: 10px 16px; text-align: left; border-bottom: 1px solid #e2e8f0; font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; }
+.appt-table td { padding: 12px 16px; border-bottom: 1px solid #f1f5f9; color: #374151; vertical-align: middle; }
+.appt-table tr:last-child td { border-bottom: none; }
+.appt-table tr:hover td { background: #f8fafc; }
+
+/* Status badges */
+.badge { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: .78rem; font-weight: 700; }
+.badge-pending { background: #fef9c3; color: #92400e; }
+.badge-accepted { background: #dcfce7; color: #166534; }
+.badge-rejected { background: #fee2e2; color: #991b1b; }
+.badge-completed { background: #e0e7ff; color: #3730a3; }
+.badge-confirmed { background: #d1fae5; color: #065f46; }
+.badge-cancelled { background: #fee2e2; color: #991b1b; }
+
+/* Quick action buttons */
+.quick-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.btn-accept { background: #16a34a; color: #fff; border: none; border-radius: 6px; padding: 5px 12px; font-size: .8rem; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-block; }
+.btn-accept:hover { background: #15803d; }
+.btn-reject { background: #dc2626; color: #fff; border: none; border-radius: 6px; padding: 5px 12px; font-size: .8rem; font-weight: 600; cursor: pointer; }
+.btn-reject:hover { background: #b91c1c; }
+
+/* Status form */
+.status-form { display: flex; gap: 6px; align-items: center; }
+.status-select { padding: 4px 8px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: .82rem; }
+.btn-xs { background: #4f46e5; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; font-size: .8rem; font-weight: 600; cursor: pointer; }
+.btn-xs:hover { background: #4338ca; }
+
+/* Meeting link form */
+.meeting-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.meeting-input { flex: 1; min-width: 150px; padding: 4px 8px; border: 1px solid #e2e8f0; border-radius: 6px; font-size: .82rem; }
+.btn-xs-green { background: #16a34a; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; font-size: .8rem; font-weight: 600; cursor: pointer; }
+.btn-xs-blue { background: #0284c7; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; font-size: .8rem; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-block; }
+.empty-msg { padding: 28px; text-align: center; color: #94a3b8; font-size: .95rem; }
+
+/* Profile card */
+.profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 20px 24px; }
+.profile-item label { display: block; font-size: .78rem; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 2px; }
+.profile-item span { font-size: .95rem; color: #1e293b; font-weight: 500; }
+
+/* Payment pill */
+.pay-pill { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: .72rem; font-weight: 700; }
+.pay-pending { background: #fef9c3; color: #78350f; }
+.pay-completed { background: #d1fae5; color: #065f46; }
+.pay-expired { background: #fee2e2; color: #991b1b; }
+
+@media(max-width:768px){
+  .doc-stats{grid-template-columns:1fr 1fr;}
+  .doc-header{flex-direction:column;text-align:center;}
+  .doc-header-actions{margin-left:0;}
+  .profile-grid{grid-template-columns:1fr;}
+  .appt-table{font-size:.78rem;}
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="doc-dash">
+  <div class="doc-dash-container">
+
+    <!-- Header -->
+    <div class="doc-header">
+      {% if doctor.profile_photo %}
+        <img src="{{ url_for('static', filename=doctor.profile_photo) }}" alt="Profile" class="doc-avatar" />
+      {% else %}
+        <div class="doc-avatar-placeholder">👨‍⚕️</div>
+      {% endif %}
+      <div class="doc-header-info">
+        <h1>Dr. {{ doctor.full_name }}</h1>
+        <p>{{ doctor.specialization }} · {{ doctor.hospital_name }}, {{ doctor.city }}</p>
+      </div>
+      <div class="doc-header-actions">
+        <a href="{{ url_for('doctor_notifications') }}" class="btn-outline-white" style="position:relative;">
+          🔔 Notifications
+          {% if unread_notif_count and unread_notif_count > 0 %}
+          <span class="notif-badge">{{ unread_notif_count }}</span>
+          {% endif %}
+        </a>
+        <a href="{{ url_for('doctor_patients') }}" class="btn-outline-white">👥 Patients</a>
+        <a href="{{ url_for('doctor_manage_slots') }}" class="btn-outline-white">🗓️ Manage Slots</a>
+        <a href="{{ url_for('doctor_edit_profile') }}" class="btn-outline-white">✏️ Edit Profile</a>
+        <a href="{{ url_for('doctor_logout') }}" class="btn-outline-white">Logout</a>
+      </div>
+    </div>
+
+    <!-- Stats -->
+    <div class="doc-stats">
+      <div class="doc-stat-card">
+        <div class="doc-stat-num">{{ today_appts|length }}</div>
+        <div class="doc-stat-label">Today's Appointments</div>
+      </div>
+      <div class="doc-stat-card">
+        <div class="doc-stat-num">{{ upcoming_appts|length }}</div>
+        <div class="doc-stat-label">Upcoming</div>
+      </div>
+      <div class="doc-stat-card">
+        <div class="doc-stat-num">{{ previous_appts|length }}</div>
+        <div class="doc-stat-label">Previous</div>
+      </div>
+      <div class="doc-stat-card">
+        <div class="doc-stat-num">{{ total_patients }}</div>
+        <div class="doc-stat-label">Total Patients</div>
+      </div>
+    </div>
+
+    <!-- Today's Appointments -->
+    <div class="doc-section">
+      <div class="doc-section-header">
+        <span>📅</span>
+        <h2>Today's Appointments</h2>
+      </div>
+      <div class="doc-section-body">
+        {% if today_appts %}
+        <table class="appt-table">
+          <thead><tr><th>Patient</th><th>Time</th><th>Type</th><th>Reason</th><th>Status</th><th>Quick Action</th><th>Video Link</th></tr></thead>
+          <tbody>
+          {% for a in today_appts %}
+          <tr>
+            <td><strong>{{ a.patient_name }}</strong><br><small style="color:#94a3b8">{{ a.patient_email or '' }}</small></td>
+            <td>{{ a.appointment_time }}</td>
+            <td>{{ a.consultation_type }}</td>
+            <td><small>{{ a.reason_for_visit or a.notes or '—' }}</small></td>
+            <td>
+              <span class="badge badge-{{ a.status|lower }}">{{ a.status }}</span>
+              {% if a.payment_status == 'Completed' %}
+                <span class="pay-pill pay-completed">Paid ✓</span>
+              {% elif a.status == 'Accepted' and a.payment_status == 'Pending' %}
+                <span class="pay-pill pay-pending">Awaiting Pay</span>
+              {% elif a.payment_status == 'Expired' %}
+                <span class="pay-pill pay-expired">Pay Expired</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if a.status == 'Pending' %}
+              <div class="quick-actions">
+                <form method="POST" action="{{ url_for('doctor_update_appointment_status', appt_id=a.id) }}" style="display:inline">
+                  <input type="hidden" name="status" value="Accepted" />
+                  <button type="submit" class="btn-accept">✓ Accept</button>
+                </form>
+                <form method="POST" action="{{ url_for('doctor_update_appointment_status', appt_id=a.id) }}" style="display:inline">
+                  <input type="hidden" name="status" value="Rejected" />
+                  <button type="submit" class="btn-reject">✗ Reject</button>
+                </form>
+              </div>
+              {% else %}
+              <form method="POST" action="{{ url_for('doctor_update_appointment_status', appt_id=a.id) }}" class="status-form">
+                <select name="status" class="status-select">
+                  {% for s in ['Pending','Accepted','Rejected','Completed','Cancelled by Doctor'] %}
+                  <option value="{{ s }}" {% if a.status == s %}selected{% endif %}>{{ s }}</option>
+                  {% endfor %}
+                </select>
+                <button type="submit" class="btn-xs">Save</button>
+              </form>
+              {% endif %}
+            </td>
+            <td>
+              {% if a.status in ['Accepted','Confirmed'] %}
+              <form method="POST" action="{{ url_for('doctor_update_meeting_link', appt_id=a.id) }}" class="meeting-form">
+                <input type="url" name="meeting_link" class="meeting-input" value="{{ a.meeting_link or '' }}" placeholder="https://meet.google.com/..." />
+                <button type="submit" class="btn-xs-green">💾</button>
+                {% if a.meeting_link %}
+                <a href="{{ a.meeting_link }}" target="_blank" class="btn-xs-blue">Join</a>
+                {% endif %}
+              </form>
+              {% else %}—{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <div class="empty-msg">No appointments scheduled for today.</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Upcoming Appointments -->
+    <div class="doc-section">
+      <div class="doc-section-header">
+        <span>⏭️</span>
+        <h2>Upcoming Appointments</h2>
+      </div>
+      <div class="doc-section-body">
+        {% if upcoming_appts %}
+        <table class="appt-table">
+          <thead><tr><th>Patient</th><th>Date</th><th>Time</th><th>Type</th><th>Status</th><th>Action</th><th>Video Link</th></tr></thead>
+          <tbody>
+          {% for a in upcoming_appts %}
+          <tr>
+            <td><strong>{{ a.patient_name }}</strong><br><small style="color:#94a3b8">{{ a.reason_for_visit or '' }}</small></td>
+            <td>{{ a.appointment_date.strftime('%d %b %Y') }}</td>
+            <td>{{ a.appointment_time }}</td>
+            <td>{{ a.consultation_type }}</td>
+            <td>
+              <span class="badge badge-{{ a.status|lower }}">{{ a.status }}</span>
+              {% if a.payment_status == 'Completed' %}
+                <span class="pay-pill pay-completed">Paid ✓</span>
+              {% elif a.status == 'Accepted' and a.payment_status == 'Pending' %}
+                <span class="pay-pill pay-pending">Awaiting Pay</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if a.status == 'Pending' %}
+              <div class="quick-actions">
+                <form method="POST" action="{{ url_for('doctor_update_appointment_status', appt_id=a.id) }}" style="display:inline">
+                  <input type="hidden" name="status" value="Accepted" />
+                  <button type="submit" class="btn-accept">✓ Accept</button>
+                </form>
+                <form method="POST" action="{{ url_for('doctor_update_appointment_status', appt_id=a.id) }}" style="display:inline">
+                  <input type="hidden" name="status" value="Rejected" />
+                  <button type="submit" class="btn-reject">✗ Reject</button>
+                </form>
+              </div>
+              {% else %}
+              <form method="POST" action="{{ url_for('doctor_update_appointment_status', appt_id=a.id) }}" class="status-form">
+                <select name="status" class="status-select">
+                  {% for s in ['Pending','Accepted','Rejected','Completed','Cancelled by Doctor'] %}
+                  <option value="{{ s }}" {% if a.status == s %}selected{% endif %}>{{ s }}</option>
+                  {% endfor %}
+                </select>
+                <button type="submit" class="btn-xs">Save</button>
+              </form>
+              {% endif %}
+            </td>
+            <td>
+              {% if a.status in ['Accepted','Confirmed'] %}
+              <form method="POST" action="{{ url_for('doctor_update_meeting_link', appt_id=a.id) }}" class="meeting-form">
+                <input type="url" name="meeting_link" class="meeting-input" value="{{ a.meeting_link or '' }}" placeholder="https://meet.google.com/..." />
+                <button type="submit" class="btn-xs-green">💾</button>
+                {% if a.meeting_link %}
+                <a href="{{ a.meeting_link }}" target="_blank" class="btn-xs-blue">Join</a>
+                {% endif %}
+              </form>
+              {% else %}—{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <div class="empty-msg">No upcoming appointments.</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Previous Appointments -->
+    <div class="doc-section">
+      <div class="doc-section-header">
+        <span>🗂️</span>
+        <h2>Previous Appointments</h2>
+      </div>
+      <div class="doc-section-body">
+        {% if previous_appts %}
+        <table class="appt-table">
+          <thead><tr><th>Patient</th><th>Date</th><th>Time</th><th>Type</th><th>Status</th><th>Payment</th></tr></thead>
+          <tbody>
+          {% for a in previous_appts %}
+          <tr>
+            <td><strong>{{ a.patient_name }}</strong></td>
+            <td>{{ a.appointment_date.strftime('%d %b %Y') }}</td>
+            <td>{{ a.appointment_time }}</td>
+            <td>{{ a.consultation_type }}</td>
+            <td><span class="badge badge-{{ a.status|lower }}">{{ a.status }}</span></td>
+            <td>
+              {% if a.payment_status == 'Completed' %}
+                <span class="pay-pill pay-completed">Paid ✓</span>
+              {% elif a.payment_status == 'Expired' %}
+                <span class="pay-pill pay-expired">Expired</span>
+              {% else %}—{% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <div class="empty-msg">No previous appointments.</div>
+        {% endif %}
+      </div>
+    </div>
+
+    <!-- Profile Info -->
+    <div class="doc-section">
+      <div class="doc-section-header">
+        <span>👤</span>
+        <h2>Profile Information</h2>
+      </div>
+      <div class="profile-grid">
+        <div class="profile-item"><label>Registration No.</label><span>{{ doctor.registration_number }}</span></div>
+        <div class="profile-item"><label>Qualification</label><span>{{ doctor.qualification }}</span></div>
+        <div class="profile-item"><label>Specialization</label><span>{{ doctor.specialization }}</span></div>
+        <div class="profile-item"><label>Experience</label><span>{{ doctor.experience_years }} years</span></div>
+        <div class="profile-item"><label>Hospital / Clinic</label><span>{{ doctor.hospital_name }}</span></div>
+        <div class="profile-item"><label>Consultation Fee</label><span>₹{{ doctor.consultation_fee }}</span></div>
+        <div class="profile-item"><label>Available Days</label><span>{{ doctor.available_days or '—' }}</span></div>
+        <div class="profile-item"><label>Available Time</label><span>{{ doctor.available_time or '—' }}</span></div>
+        <div class="profile-item"><label>Phone</label><span>{{ doctor.phone }}</span></div>
+        <div class="profile-item"><label>Email</label><span>{{ doctor.email }}</span></div>
+        <div class="profile-item"><label>UPI / PhonePe</label><span>{{ doctor.upi_id or '—' }}</span></div>
+        <div class="profile-item"><label>Location</label><span>{{ doctor.city }}, {{ doctor.district }}, {{ doctor.state }}</span></div>
+      </div>
+    </div>
+
+  </div>
+</section>
+{% endblock %}

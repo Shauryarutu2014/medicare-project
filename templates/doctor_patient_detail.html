@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+{% block title %}{{ patient.username }} — Patient Record{% endblock %}
+
+{% block extra_head %}
+<style>
+.pd-section { padding: 40px 0 80px; min-height: 100vh; background: #f8fafc; }
+.pd-container { max-width: 1060px; margin: 0 auto; padding: 0 20px; }
+.back-link { display: inline-flex; align-items: center; gap: 6px; color: #4f46e5; font-weight: 600; text-decoration: none; font-size: .9rem; margin-bottom: 20px; }
+.back-link:hover { text-decoration: underline; }
+
+/* Profile card */
+.pd-profile { background: linear-gradient(135deg,#4f46e5,#7c3aed); border-radius: 18px; padding: 28px 32px; color: #fff; margin-bottom: 24px; display: flex; gap: 24px; align-items: flex-start; flex-wrap: wrap; }
+.pd-avatar { width: 72px; height: 72px; border-radius: 50%; background: rgba(255,255,255,.2); display: flex; align-items: center; justify-content: center; font-size: 2rem; flex-shrink: 0; border: 2px solid rgba(255,255,255,.4); }
+.pd-profile-info h2 { font-size: 1.45rem; font-weight: 800; margin: 0 0 4px; }
+.pd-profile-info p  { opacity: .85; margin: 0 0 2px; font-size: .92rem; }
+.pd-reg { font-family: monospace; font-size: .9rem; background: rgba(255,255,255,.2); padding: 2px 10px; border-radius: 6px; display: inline-block; margin-bottom: 6px; }
+.pd-badges { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.badge-new      { padding:4px 12px; border-radius:20px; font-size:.8rem; font-weight:700; background:rgba(255,255,255,.9); color:#1d4ed8; }
+.badge-existing { padding:4px 12px; border-radius:20px; font-size:.8rem; font-weight:700; background:rgba(255,255,255,.9); color:#166534; }
+.pd-stat        { padding:4px 12px; border-radius:20px; font-size:.8rem; font-weight:700; background:rgba(255,255,255,.15); color:#fff; }
+
+/* Detail grid */
+.pd-card { background: #fff; border-radius: 14px; box-shadow: 0 2px 12px rgba(0,0,0,.07); margin-bottom: 24px; overflow: hidden; }
+.pd-card-header { padding: 16px 24px; border-bottom: 1px solid #f1f5f9; display: flex; align-items: center; gap: 8px; }
+.pd-card-header h3 { font-size: 1rem; font-weight: 700; color: #1e293b; margin: 0; }
+.detail-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding: 20px 24px; }
+.detail-item label { display: block; font-size: .75rem; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 3px; }
+.detail-item span  { font-size: .95rem; color: #1e293b; font-weight: 500; }
+
+/* Visit history table */
+.vh-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.vh-table th { background: #f8fafc; color: #64748b; font-weight: 700; padding: 10px 16px; text-align: left; border-bottom: 1.5px solid #e2e8f0; font-size: .77rem; text-transform: uppercase; letter-spacing: .05em; }
+.vh-table td { padding: 12px 16px; border-bottom: 1px solid #f1f5f9; color: #374151; vertical-align: middle; }
+.vh-table tr:last-child td { border-bottom: none; }
+.vh-table tr:hover td { background: #f8fafc; }
+.status-badge { display:inline-block; padding:2px 9px; border-radius:20px; font-size:.75rem; font-weight:700; }
+.s-completed { background:#e0e7ff; color:#3730a3; }
+.s-accepted  { background:#dcfce7; color:#166534; }
+.s-pending   { background:#fef9c3; color:#92400e; }
+.s-rejected  { background:#fee2e2; color:#991b1b; }
+.s-cancelled { background:#fee2e2; color:#991b1b; }
+.s-other     { background:#f1f5f9; color:#64748b; }
+
+/* Notes snippet */
+.notes-chip { display:inline-block; max-width:200px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:.8rem; color:#64748b; }
+.btn-notes  { background:#4f46e5; color:#fff; border:none; border-radius:7px; padding:5px 13px; font-size:.8rem; font-weight:700; text-decoration:none; display:inline-block; }
+.btn-notes:hover { background:#4338ca; color:#fff; }
+.btn-notes-add { background:#16a34a; color:#fff; border:none; border-radius:7px; padding:5px 13px; font-size:.8rem; font-weight:700; text-decoration:none; display:inline-block; }
+.btn-notes-add:hover { background:#15803d; color:#fff; }
+
+.empty-msg { padding: 32px; text-align: center; color: #94a3b8; font-size: .95rem; }
+
+@media(max-width:768px){ .detail-grid{grid-template-columns:1fr 1fr;} .vh-table{font-size:.78rem;} }
+@media(max-width:480px){ .detail-grid{grid-template-columns:1fr;} .pd-profile{flex-direction:column;} }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="pd-section">
+  <div class="pd-container">
+
+    <a href="{{ url_for('doctor_patients') }}" class="back-link">← Back to Patients</a>
+
+    <!-- Profile Header -->
+    <div class="pd-profile">
+      <div class="pd-avatar">👤</div>
+      <div class="pd-profile-info">
+        <div class="pd-reg">{{ reg_number }}</div>
+        <h2>{{ patient.username }}</h2>
+        <p>{{ patient.email }}</p>
+        {% if patient.mobile %}<p>📱 {{ patient.mobile }}</p>{% endif %}
+        <div class="pd-badges">
+          {% if patient_status == 'New' %}
+            <span class="badge-new">🆕 New Patient</span>
+          {% else %}
+            <span class="badge-existing">✅ Existing Patient</span>
+          {% endif %}
+          <span class="pd-stat">🗓️ {{ total_visits }} Visit{{ 's' if total_visits != 1 }}</span>
+          {% if last_visit %}
+          <span class="pd-stat">📅 Last: {{ last_visit.strftime('%d %b %Y') }}</span>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Patient Details -->
+    <div class="pd-card">
+      <div class="pd-card-header"><span>📋</span><h3>Patient Information</h3></div>
+      <div class="detail-grid">
+        <div class="detail-item">
+          <label>Registration No.</label>
+          <span style="font-family:monospace;color:#4f46e5;font-weight:700;">{{ reg_number }}</span>
+        </div>
+        <div class="detail-item">
+          <label>Full Name</label>
+          <span>{{ patient.username }}</span>
+        </div>
+        <div class="detail-item">
+          <label>Email</label>
+          <span>{{ patient.email }}</span>
+        </div>
+        <div class="detail-item">
+          <label>Date of Birth</label>
+          <span>{% if patient.dob %}{{ patient.dob.strftime('%d %b %Y') }}{% else %}—{% endif %}</span>
+        </div>
+        <div class="detail-item">
+          <label>Age</label>
+          <span>{% if age %}{{ age }} years{% else %}—{% endif %}</span>
+        </div>
+        <div class="detail-item">
+          <label>Gender</label>
+          <span>{{ patient.gender or '—' }}</span>
+        </div>
+        <div class="detail-item">
+          <label>Mobile</label>
+          <span>{{ patient.mobile or '—' }}</span>
+        </div>
+        <div class="detail-item">
+          <label>Blood Group</label>
+          <span>{{ patient.blood_group or '—' }}</span>
+        </div>
+        <div class="detail-item">
+          <label>Emergency Contact</label>
+          <span>
+            {% if patient.emergency_contact_name %}
+              {{ patient.emergency_contact_name }}
+              {% if patient.emergency_contact_relationship %} ({{ patient.emergency_contact_relationship }}){% endif %}
+            {% else %}{{ patient.emergency_contact or '—' }}{% endif %}
+          </span>
+        </div>
+        <div class="detail-item">
+          <label>Emergency Mobile</label>
+          <span>{{ patient.emergency_contact_number or '—' }}</span>
+        </div>
+        <div class="detail-item" style="grid-column:1/-1;">
+          <label>Address</label>
+          <span>
+            {{ patient.address or '' }}
+            {% if patient.city %}, {{ patient.city }}{% endif %}
+            {% if patient.district %}, {{ patient.district }}{% endif %}
+            {% if patient.state %} — {{ patient.state }}{% endif %}
+            {% if patient.pincode %} {{ patient.pincode }}{% endif %}
+            {% if not patient.address and not patient.city and not patient.state %}—{% endif %}
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Visit History -->
+    <div class="pd-card">
+      <div class="pd-card-header"><span>🗂️</span><h3>Visit History (with you only)</h3></div>
+      {% if appts %}
+      <table class="vh-table">
+        <thead>
+          <tr>
+            <th>Appt #</th>
+            <th>Visit Date</th>
+            <th>Time</th>
+            <th>Type</th>
+            <th>Complaint / Reason</th>
+            <th>Diagnosis</th>
+            <th>Status</th>
+            <th>Clinical Notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for a in appts %}
+          <tr>
+            <td style="font-family:monospace;font-weight:700;color:#4f46e5;">#{{ a.id }}</td>
+            <td>{{ a.appointment_date.strftime('%d %b %Y') }}</td>
+            <td>{{ a.appointment_time }}</td>
+            <td>{{ a.consultation_type }}</td>
+            <td>
+              <span class="notes-chip" title="{{ a.reason_for_visit or a.notes or '' }}">
+                {{ a.reason_for_visit or a.notes or '—' }}
+              </span>
+            </td>
+            <td>
+              {% set note = notes_map.get(a.id) %}
+              <span class="notes-chip" title="{{ note.diagnosis or '' if note else '' }}">
+                {{ note.diagnosis or '—' if note else '—' }}
+              </span>
+            </td>
+            <td>
+              {% set sl = a.status|lower|replace(' ','_') %}
+              <span class="status-badge
+                {% if 'completed' in sl %}s-completed
+                {% elif 'accepted' in sl %}s-accepted
+                {% elif 'pending' in sl %}s-pending
+                {% elif 'rejected' in sl %}s-rejected
+                {% elif 'cancelled' in sl %}s-cancelled
+                {% else %}s-other{% endif %}">
+                {{ a.status }}
+              </span>
+            </td>
+            <td>
+              {% set note = notes_map.get(a.id) %}
+              {% if note %}
+                <a href="{{ url_for('doctor_appointment_notes', appt_id=a.id) }}" class="btn-notes">✏️ Edit Notes</a>
+              {% else %}
+                <a href="{{ url_for('doctor_appointment_notes', appt_id=a.id) }}" class="btn-notes-add">+ Add Notes</a>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="empty-msg">No visits recorded yet.</div>
+      {% endif %}
+    </div>
+
+  </div>
+</section>
+{% endblock %}

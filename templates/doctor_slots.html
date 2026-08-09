@@ -1,0 +1,273 @@
+{% extends "base.html" %}
+{% block title %}Manage Slots — Doctor Portal{% endblock %}
+
+{% block extra_head %}
+<style>
+.slots-page { padding: 40px 0 80px; min-height: 100vh; background: #f8fafc; }
+.slots-container { max-width: 1000px; margin: 0 auto; padding: 0 20px; }
+.page-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 28px; flex-wrap: wrap; gap: 12px; }
+.page-header h1 { font-size: 1.6rem; font-weight: 800; color: #1e293b; margin: 0; }
+.btn-back { background: #f1f5f9; color: #475569; border: none; border-radius: 9px; padding: 9px 20px; font-size: .9rem; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px; }
+.card { background: #fff; border-radius: 16px; box-shadow: 0 2px 16px rgba(0,0,0,.07); padding: 28px 32px; margin-bottom: 24px; }
+.card h2 { font-size: 1.05rem; font-weight: 800; color: #1e293b; margin: 0 0 18px; display: flex; align-items: center; gap: 8px; }
+.info-box { background: #eff6ff; border: 1.5px solid #bfdbfe; border-radius: 10px; padding: 12px 16px; font-size: .88rem; color: #1d4ed8; margin-bottom: 18px; }
+.form-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; margin-bottom: 14px; }
+.form-group label { display: block; font-size: .82rem; font-weight: 700; color: #374151; margin-bottom: 5px; }
+.form-group input, .form-group select { width: 100%; padding: 9px 12px; border: 1.5px solid #e2e8f0; border-radius: 8px; font-size: .9rem; color: #1e293b; background: #f8fafc; box-sizing: border-box; }
+.form-group input:focus, .form-group select:focus { outline: none; border-color: #4f46e5; background: #fff; }
+.btn-primary { background: linear-gradient(135deg,#4f46e5,#7c3aed); color: #fff; border: none; border-radius: 9px; padding: 10px 28px; font-size: .92rem; font-weight: 700; cursor: pointer; }
+.btn-primary:hover { opacity: .88; }
+.private-row { display: none; background: #f0f9ff; border: 1.5px solid #bae6fd; border-radius: 8px; padding: 12px 14px; margin-top: 6px; }
+.private-row.visible { display: block; }
+.private-row label { font-size: .82rem; font-weight: 700; color: #0369a1; margin-bottom: 4px; display: block; }
+.private-row input { padding: 7px 11px; border: 1.5px solid #bae6fd; border-radius: 7px; font-size: .9rem; background: #fff; width: 100%; box-sizing: border-box; }
+
+/* Slots table */
+.slots-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
+.slots-table th { background: #f8fafc; color: #64748b; font-weight: 700; padding: 9px 14px; text-align: left; border-bottom: 1.5px solid #e2e8f0; font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; }
+.slots-table td { padding: 10px 14px; border-bottom: 1px solid #f1f5f9; color: #374151; vertical-align: middle; }
+.slots-table tr:last-child td { border-bottom: none; }
+.slots-table tr:hover td { background: #f8fafc; }
+.badge { display: inline-block; padding: 2px 9px; border-radius: 16px; font-size: .76rem; font-weight: 700; }
+.badge-available { background: #dcfce7; color: #166534; }
+.badge-disabled { background: #fee2e2; color: #991b1b; }
+.badge-auto { background: #e0e7ff; color: #3730a3; }
+.badge-custom { background: #fef9c3; color: #78350f; }
+.badge-private { background: #eff6ff; color: #1d4ed8; }
+.badge-public { background: #f1f5f9; color: #475569; }
+.action-btn { display: inline-block; padding: 4px 11px; border-radius: 6px; font-size: .78rem; font-weight: 700; border: none; cursor: pointer; margin-right: 4px; }
+.btn-disable { background: #fef9c3; color: #78350f; }
+.btn-enable { background: #dcfce7; color: #166534; }
+.btn-delete { background: #fee2e2; color: #991b1b; }
+.empty-msg { text-align: center; color: #94a3b8; padding: 28px; font-size: .95rem; }
+.avail-info { background: #f0fdf4; border: 1.5px solid #86efac; border-radius: 10px; padding: 12px 18px; font-size: .88rem; color: #166534; margin-bottom: 18px; font-weight: 600; }
+
+/* Group headers */
+.slot-group-header { background: #f8fafc; padding: 8px 14px; font-size: .78rem; font-weight: 800; color: #4f46e5; text-transform: uppercase; letter-spacing: .06em; border-bottom: 1px solid #e2e8f0; }
+.tabs { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
+.tab-btn { padding: 7px 20px; border-radius: 8px; border: 1.5px solid #e2e8f0; background: #f8fafc; color: #374151; font-size: .88rem; font-weight: 600; cursor: pointer; transition: all .15s; }
+.tab-btn.active { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+
+@media(max-width:640px){ .card{padding:20px 16px;} .form-row{grid-template-columns:1fr;} }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="slots-page">
+  <div class="slots-container">
+
+    <div class="page-header">
+      <h1>🗓️ Manage Appointment Slots</h1>
+      <a href="{{ url_for('doctor_dashboard') }}" class="btn-back">← Dashboard</a>
+    </div>
+
+    <!-- Availability info -->
+    {% if avail_from and avail_to %}
+    <div class="avail-info">
+      ✓ Your availability: <strong>{{ avail_from }} – {{ avail_to }}</strong> on <strong>{{ doctor.available_days or 'selected days' }}</strong>.
+      Auto-generated 30-min slots are created within this range.
+      <a href="{{ url_for('doctor_edit_profile') }}" style="color:#4f46e5;font-weight:700;text-decoration:none;margin-left:8px;">Change availability →</a>
+    </div>
+    {% else %}
+    <div class="info-box">
+      ⚠️ Set your <strong>Available Hours</strong> in <a href="{{ url_for('doctor_edit_profile') }}" style="color:#1d4ed8;font-weight:700;">Edit Profile</a> to auto-generate 30-min recurring slots. Or create custom slots below.
+    </div>
+    {% endif %}
+
+    <!-- Create Slot -->
+    <div class="card">
+      <h2>➕ Create Custom Slot(s)</h2>
+      <form method="POST" id="createSlotForm">
+        <input type="hidden" name="action" value="create" />
+
+        <div class="tabs">
+          <button type="button" class="tab-btn active" onclick="switchTab('specific')">📅 Specific Date</button>
+          <button type="button" class="tab-btn" onclick="switchTab('recurring')">🔁 Recurring (Day of Week)</button>
+        </div>
+
+        <div id="tab-specific">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Date <span style="color:#ef4444">*</span></label>
+              <input type="date" name="slot_date" id="slot_date_input" />
+            </div>
+          </div>
+        </div>
+
+        <div id="tab-recurring" style="display:none;">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Day of Week <span style="color:#ef4444">*</span></label>
+              <select name="day_of_week" id="day_of_week_input">
+                <option value="">— Select Day —</option>
+                {% for d in days_of_week %}
+                <option value="{{ d }}">{{ d }}</option>
+                {% endfor %}
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="tabs" style="margin-bottom:12px;">
+          <button type="button" class="tab-btn active" onclick="switchTimeTab('single')">⏰ Single Time</button>
+          <button type="button" class="tab-btn" onclick="switchTimeTab('range')">⏱️ Time Range (30-min auto)</button>
+        </div>
+
+        <div id="timetab-single">
+          <div class="form-row">
+            <div class="form-group">
+              <label>Time</label>
+              <input type="time" name="slot_time_single" id="slot_time_single" />
+            </div>
+          </div>
+        </div>
+        <div id="timetab-range" style="display:none;">
+          <div class="form-row">
+            <div class="form-group">
+              <label>From</label>
+              <input type="time" name="slot_from" />
+            </div>
+            <div class="form-group">
+              <label>To</label>
+              <input type="time" name="slot_to" />
+            </div>
+          </div>
+        </div>
+
+        <div class="form-row" style="margin-top:8px;">
+          <div class="form-group">
+            <label>Visibility</label>
+            <select name="is_private" id="visibilitySelect" onchange="togglePrivate(this.value)">
+              <option value="0">🌐 Public — visible to all patients</option>
+              <option value="1">🔒 Private — assigned to one patient</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="private-row" id="privateRow">
+          <label>Patient Username <span style="color:#ef4444">*</span></label>
+          <input type="text" name="assigned_username" id="assignedUsername" placeholder="e.g. rahul123" />
+        </div>
+
+        <div style="margin-top:16px;">
+          <button type="submit" class="btn-primary">Create Slot(s)</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Slots List -->
+    <div class="card">
+      <h2>📋 All Slots</h2>
+      {% if slots %}
+      {% set grouped = {} %}
+      {% for slot in slots %}
+        {% set key = slot.day_of_week if slot.day_of_week else slot.slot_date|string %}
+        {# Can't easily group in Jinja — just show flat table #}
+      {% endfor %}
+      <table class="slots-table">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Day / Date</th>
+            <th>Type</th>
+            <th>Visibility</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for slot in slots %}
+          <tr>
+            <td>
+              <strong>
+                {% set t = slot.slot_time %}
+                {% if ':' in t %}
+                  {% set h = t.split(':')[0]|int %}
+                  {% set m = t.split(':')[1] %}
+                  {% if h == 0 %}12:{{ m }} AM
+                  {% elif h < 12 %}{{ h }}:{{ m }} AM
+                  {% elif h == 12 %}12:{{ m }} PM
+                  {% else %}{{ h-12 }}:{{ m }} PM
+                  {% endif %}
+                {% else %}{{ t }}{% endif %}
+              </strong>
+            </td>
+            <td>
+              {% if slot.day_of_week %}
+                <span style="color:#4f46e5;font-weight:600;">🔁 {{ slot.day_of_week }}</span>
+              {% elif slot.slot_date %}
+                📅 {{ slot.slot_date.strftime('%d %b %Y') }}
+              {% endif %}
+            </td>
+            <td>
+              <span class="badge badge-{{ slot.slot_type }}">{{ slot.slot_type }}</span>
+            </td>
+            <td>
+              {% if slot.is_private %}
+                <span class="badge badge-private">🔒 {{ slot.assigned_username or 'private' }}</span>
+              {% else %}
+                <span class="badge badge-public">🌐 public</span>
+              {% endif %}
+            </td>
+            <td>
+              <span class="badge badge-{{ slot.status }}">{{ slot.status }}</span>
+            </td>
+            <td>
+              <!-- Toggle -->
+              <form method="POST" style="display:inline">
+                <input type="hidden" name="action" value="toggle" />
+                <input type="hidden" name="slot_id" value="{{ slot.id }}" />
+                <button type="submit" class="action-btn {% if slot.status == 'available' %}btn-disable{% else %}btn-enable{% endif %}">
+                  {% if slot.status == 'available' %}Disable{% else %}Enable{% endif %}
+                </button>
+              </form>
+              <!-- Delete -->
+              <form method="POST" style="display:inline" onsubmit="return confirm('Delete this slot?')">
+                <input type="hidden" name="action" value="delete" />
+                <input type="hidden" name="slot_id" value="{{ slot.id }}" />
+                <button type="submit" class="action-btn btn-delete">Delete</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="empty-msg">No slots created yet. Use the form above to add slots.</div>
+      {% endif %}
+    </div>
+
+  </div>
+</section>
+
+<script>
+let activeTab = 'specific';
+let activeTimeTab = 'single';
+
+function switchTab(tab) {
+  activeTab = tab;
+  document.getElementById('tab-specific').style.display = tab === 'specific' ? '' : 'none';
+  document.getElementById('tab-recurring').style.display = tab === 'recurring' ? '' : 'none';
+  document.querySelectorAll('.tabs:first-of-type .tab-btn').forEach((b,i) => b.classList.toggle('active', (i===0&&tab==='specific')||(i===1&&tab==='recurring')));
+  // Clear the other
+  if (tab === 'specific') document.getElementById('day_of_week_input').value = '';
+  else document.getElementById('slot_date_input').value = '';
+}
+
+function switchTimeTab(tab) {
+  activeTimeTab = tab;
+  document.getElementById('timetab-single').style.display = tab === 'single' ? '' : 'none';
+  document.getElementById('timetab-range').style.display = tab === 'range' ? '' : 'none';
+  document.querySelectorAll('.tabs:nth-of-type(2) .tab-btn').forEach((b,i) => b.classList.toggle('active', (i===0&&tab==='single')||(i===1&&tab==='range')));
+}
+
+function togglePrivate(val) {
+  const row = document.getElementById('privateRow');
+  if (val === '1') row.classList.add('visible');
+  else row.classList.remove('visible');
+}
+
+// Set min date
+document.getElementById('slot_date_input').min = new Date().toISOString().split('T')[0];
+</script>
+{% endblock %}

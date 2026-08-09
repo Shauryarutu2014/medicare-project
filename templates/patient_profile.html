@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+{% block title %}My Profile — Medicare{% endblock %}
+
+{% block extra_head %}
+<style>
+.pp-section { padding: 40px 0 70px; min-height: 100vh; background: #f8fafc; }
+.pp-container { max-width: 840px; margin: 0 auto; padding: 0 20px; }
+.back-link { display:inline-flex;align-items:center;gap:6px;color:#4f46e5;font-weight:600;text-decoration:none;font-size:.9rem;margin-bottom:20px; }
+.back-link:hover { text-decoration:underline; }
+
+/* Incomplete banner */
+.pp-banner { background: linear-gradient(135deg,#fef3c7,#fef9c3); border:1.5px solid #fbbf24; border-radius:14px; padding:16px 22px; margin-bottom:22px; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; }
+.pp-banner-text h3 { margin:0 0 3px;font-size:.95rem;font-weight:800;color:#92400e; }
+.pp-banner-text p  { margin:0;font-size:.85rem;color:#78350f; }
+.btn-complete { background:#d97706;color:#fff;border:none;border-radius:9px;padding:8px 18px;font-size:.85rem;font-weight:700;text-decoration:none;display:inline-block; }
+.btn-complete:hover { background:#b45309;color:#fff; }
+
+/* Profile header */
+.pp-hdr { background:linear-gradient(135deg,#4f46e5,#7c3aed);border-radius:18px;padding:28px 32px;color:#fff;margin-bottom:22px;display:flex;gap:22px;align-items:center;flex-wrap:wrap; }
+.pp-avatar { width:76px;height:76px;border-radius:50%;background:rgba(255,255,255,.2);display:flex;align-items:center;justify-content:center;font-size:2.2rem;border:2px solid rgba(255,255,255,.4);flex-shrink:0; }
+.pp-hdr-info h2 { font-size:1.5rem;font-weight:900;margin:0 0 4px; }
+.pp-hdr-info p  { opacity:.85;margin:0 0 3px;font-size:.9rem; }
+.pp-reg { font-family:monospace;font-size:.88rem;background:rgba(255,255,255,.2);padding:2px 10px;border-radius:6px;display:inline-block;margin-bottom:6px; }
+.pp-chips { display:flex;gap:8px;flex-wrap:wrap;margin-top:8px; }
+.pp-chip { padding:3px 11px;border-radius:20px;font-size:.78rem;font-weight:700;background:rgba(255,255,255,.18);color:#fff; }
+.pp-chip-good { background:rgba(255,255,255,.9);color:#166534; }
+.pp-chip-warn { background:rgba(255,255,255,.9);color:#92400e; }
+
+/* Cards */
+.pp-card { background:#fff;border-radius:14px;box-shadow:0 2px 12px rgba(0,0,0,.07);margin-bottom:20px; }
+.pp-card-hdr { padding:14px 24px;border-bottom:1px solid #f1f5f9;display:flex;align-items:center;justify-content:space-between; }
+.pp-card-hdr h3 { margin:0;font-size:.95rem;font-weight:800;color:#1e293b; }
+.pp-grid { display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding:20px 24px; }
+.pp-item label { display:block;font-size:.72rem;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em;margin-bottom:3px; }
+.pp-item span  { font-size:.93rem;color:#1e293b;font-weight:500; }
+.pp-item span.missing { color:#ef4444;font-style:italic;font-size:.85rem; }
+.btn-edit { background:#4f46e5;color:#fff;border:none;border-radius:8px;padding:6px 16px;font-size:.82rem;font-weight:700;text-decoration:none; }
+.btn-edit:hover { background:#4338ca;color:#fff; }
+
+@media(max-width:680px){ .pp-grid{grid-template-columns:1fr 1fr;} .pp-hdr{flex-direction:column;} }
+@media(max-width:420px){ .pp-grid{grid-template-columns:1fr;} .pp-container{padding:0 12px;} }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="pp-section">
+  <div class="pp-container">
+
+    <a href="{{ url_for('dashboard') }}" class="back-link">← Back to Dashboard</a>
+
+    {% if not profile_complete %}
+    <div class="pp-banner">
+      <div class="pp-banner-text">
+        <h3>⚠️ Profile Incomplete</h3>
+        <p>Please complete your profile to continue enjoying all Medicare services.</p>
+      </div>
+      <a href="{{ url_for('patient_profile_edit') }}" class="btn-complete">Complete Profile →</a>
+    </div>
+    {% endif %}
+
+    <!-- Profile Header -->
+    <div class="pp-hdr">
+      <div class="pp-avatar">{{ user.username[0].upper() }}</div>
+      <div class="pp-hdr-info">
+        <div class="pp-reg">{{ user.reg_number or 'MED------' }}</div>
+        <h2>{{ user.username }}</h2>
+        <p>{{ user.email }}</p>
+        <div class="pp-chips">
+          {% if user.dob %}
+          <span class="pp-chip">🎂 Age: {{ age or '—' }}</span>
+          {% endif %}
+          {% if user.gender %}
+          <span class="pp-chip">⚧ {{ user.gender }}</span>
+          {% endif %}
+          {% if user.blood_group %}
+          <span class="pp-chip">🩸 {{ user.blood_group }}</span>
+          {% endif %}
+          <span class="pp-chip {% if profile_complete %}pp-chip-good{% else %}pp-chip-warn{% endif %}">
+            {% if profile_complete %}✅ Profile Complete{% else %}⚠️ Incomplete{% endif %}
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Personal Info -->
+    <div class="pp-card">
+      <div class="pp-card-hdr">
+        <h3>👤 Personal Information</h3>
+        <a href="{{ url_for('patient_profile_edit') }}" class="btn-edit">✏️ Edit</a>
+      </div>
+      <div class="pp-grid">
+        <div class="pp-item">
+          <label>Registration No.</label>
+          <span style="font-family:monospace;color:#4f46e5;font-weight:700;">{{ user.reg_number or '—' }}</span>
+        </div>
+        <div class="pp-item">
+          <label>Full Name</label>
+          <span>{{ user.username }}</span>
+        </div>
+        <div class="pp-item">
+          <label>Email</label>
+          <span>{{ user.email }}</span>
+        </div>
+        <div class="pp-item">
+          <label>Date of Birth</label>
+          {% if user.dob %}<span>{{ user.dob.strftime('%d %b %Y') }}</span>
+          {% else %}<span class="missing">Not provided</span>{% endif %}
+        </div>
+        <div class="pp-item">
+          <label>Age</label>
+          {% if age %}<span>{{ age }} years</span>
+          {% else %}<span class="missing">—</span>{% endif %}
+        </div>
+        <div class="pp-item">
+          <label>Gender</label>
+          {% if user.gender %}<span>{{ user.gender }}</span>
+          {% else %}<span class="missing">Not provided</span>{% endif %}
+        </div>
+        <div class="pp-item">
+          <label>Mobile</label>
+          {% if user.mobile %}<span>{{ user.mobile }}</span>
+          {% else %}<span class="missing">Not provided</span>{% endif %}
+        </div>
+        <div class="pp-item">
+          <label>Blood Group</label>
+          {% if user.blood_group %}<span>{{ user.blood_group }}</span>
+          {% else %}<span class="missing">Not provided</span>{% endif %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Address -->
+    <div class="pp-card">
+      <div class="pp-card-hdr"><h3>🏠 Address</h3></div>
+      <div class="pp-grid">
+        <div class="pp-item" style="grid-column:1/-1">
+          <label>Residential Address</label>
+          {% if user.address %}<span>{{ user.address }}</span>
+          {% else %}<span class="missing">Not provided</span>{% endif %}
+        </div>
+        <div class="pp-item">
+          <label>City</label>
+          {% if user.city %}<span>{{ user.city }}</span>
+          {% else %}<span class="missing">—</span>{% endif %}
+        </div>
+        <div class="pp-item">
+          <label>District</label>
+          {% if user.district %}<span>{{ user.district }}</span>
+          {% else %}<span class="missing">—</span>{% endif %}
+        </div>
+        <div class="pp-item">
+          <label>State</label>
+          {% if user.state %}<span>{{ user.state }}</span>
+          {% else %}<span class="missing">—</span>{% endif %}
+        </div>
+        <div class="pp-item">
+          <label>PIN Code</label>
+          {% if user.pincode %}<span>{{ user.pincode }}</span>
+          {% else %}<span class="missing">—</span>{% endif %}
+        </div>
+      </div>
+    </div>
+
+    <!-- Emergency Contact -->
+    <div class="pp-card">
+      <div class="pp-card-hdr"><h3>🆘 Emergency Contact</h3></div>
+      <div class="pp-grid">
+        <div class="pp-item">
+          <label>Contact Name</label>
+          {% if user.emergency_contact_name %}<span>{{ user.emergency_contact_name }}</span>
+          {% else %}<span class="missing">Not provided</span>{% endif %}
+        </div>
+        <div class="pp-item">
+          <label>Relationship</label>
+          {% if user.emergency_contact_relationship %}<span>{{ user.emergency_contact_relationship }}</span>
+          {% else %}<span class="missing">—</span>{% endif %}
+        </div>
+        <div class="pp-item">
+          <label>Contact Mobile</label>
+          {% if user.emergency_contact_number %}<span>{{ user.emergency_contact_number }}</span>
+          {% else %}<span class="missing">Not provided</span>{% endif %}
+        </div>
+      </div>
+    </div>
+
+  </div>
+</section>
+{% endblock %}

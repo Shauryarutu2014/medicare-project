@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% block title %}Find a Doctor — Medicare{% endblock %}
+
+{% block extra_head %}
+<style>
+.find-section { padding: 48px 0 80px; min-height: 100vh; background: #f8fafc; }
+.find-container { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+.find-hero { text-align: center; margin-bottom: 40px; }
+.find-hero h1 { font-size: 2.2rem; font-weight: 800; color: #1e293b; }
+.find-hero p { color: #64748b; font-size: 1.05rem; margin-top: 8px; }
+
+/* Filter panel */
+.filter-panel { background: #fff; border-radius: 16px; box-shadow: 0 2px 12px rgba(0,0,0,.07); padding: 24px 28px; margin-bottom: 32px; }
+.filter-form { display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-end; }
+.filter-group { display: flex; flex-direction: column; gap: 5px; min-width: 150px; flex: 1; }
+.filter-group label { font-size: .82rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: .06em; }
+.filter-group input, .filter-group select { padding: 9px 12px; border: 1.5px solid #e2e8f0; border-radius: 9px; font-size: .9rem; background: #f8fafc; color: #1e293b; }
+.filter-group input:focus, .filter-group select:focus { outline: none; border-color: #4f46e5; background: #fff; }
+.btn-filter { background: #4f46e5; color: #fff; border: none; border-radius: 9px; padding: 10px 22px; font-size: .9rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.btn-filter:hover { background: #4338ca; }
+.btn-clear { background: #f1f5f9; color: #475569; border: none; border-radius: 9px; padding: 10px 16px; font-size: .9rem; font-weight: 600; cursor: pointer; text-decoration: none; white-space: nowrap; display: inline-flex; align-items: center; }
+
+/* Results */
+.results-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; }
+.results-count { font-size: .95rem; color: #64748b; font-weight: 600; }
+
+/* Doctor Cards */
+.doctors-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 22px; }
+.doctor-card { background: #fff; border-radius: 16px; box-shadow: 0 2px 12px rgba(0,0,0,.07); padding: 24px; transition: transform .15s, box-shadow .15s; text-decoration: none; color: inherit; display: flex; flex-direction: column; }
+.doctor-card:hover { transform: translateY(-3px); box-shadow: 0 8px 28px rgba(79,70,229,.13); }
+.card-top { display: flex; gap: 14px; margin-bottom: 16px; }
+.card-avatar { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; flex-shrink: 0; border: 2px solid #e0e7ff; }
+.card-avatar-placeholder { width: 64px; height: 64px; border-radius: 50%; background: linear-gradient(135deg,#e0e7ff,#ddd6fe); display: flex; align-items: center; justify-content: center; font-size: 1.8rem; flex-shrink: 0; }
+.card-name { font-size: 1.08rem; font-weight: 800; color: #1e293b; margin-bottom: 2px; }
+.card-spec { font-size: .88rem; color: #4f46e5; font-weight: 600; margin-bottom: 4px; }
+.card-qual { font-size: .82rem; color: #64748b; }
+.card-details { display: flex; flex-direction: column; gap: 5px; font-size: .85rem; color: #475569; margin-bottom: 16px; }
+.card-details span { display: flex; align-items: center; gap: 6px; }
+.card-fee { display: flex; align-items: center; justify-content: space-between; padding-top: 14px; border-top: 1px solid #f1f5f9; margin-top: auto; }
+.fee-amount { font-size: 1rem; font-weight: 700; color: #16a34a; }
+.btn-book { background: linear-gradient(135deg,#4f46e5,#7c3aed); color: #fff; border: none; border-radius: 8px; padding: 8px 18px; font-size: .88rem; font-weight: 700; cursor: pointer; text-decoration: none; }
+.btn-book:hover { opacity: .88; }
+
+/* Empty */
+.empty-find { text-align: center; padding: 60px 20px; }
+.empty-find .icon { font-size: 3rem; margin-bottom: 12px; }
+.empty-find h3 { color: #374151; margin-bottom: 8px; }
+.empty-find p { color: #94a3b8; }
+
+@media(max-width:640px){ .filter-form{ flex-direction:column; } .filter-group{ min-width:100%; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="find-section">
+  <div class="find-container">
+    <div class="find-hero">
+      <h1>🔍 Find a Doctor</h1>
+      <p>Search for qualified, verified doctors near you and book an appointment.</p>
+    </div>
+
+    <!-- Filters -->
+    <div class="filter-panel">
+      <form method="GET" class="filter-form">
+        <div class="filter-group">
+          <label>State</label>
+          <select name="state">
+            <option value="">All States</option>
+            {% for s in states %}
+            <option value="{{ s }}" {% if filters.state == s %}selected{% endif %}>{{ s }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="filter-group">
+          <label>District</label>
+          <input type="text" name="district" value="{{ filters.district }}" placeholder="District..." />
+        </div>
+        <div class="filter-group">
+          <label>City</label>
+          <input type="text" name="city" value="{{ filters.city }}" placeholder="City..." />
+        </div>
+        <div class="filter-group">
+          <label>Hospital</label>
+          <input type="text" name="hospital" value="{{ filters.hospital }}" placeholder="Hospital name..." />
+        </div>
+        <div class="filter-group">
+          <label>Specialization</label>
+          <select name="specialization">
+            <option value="">All Specializations</option>
+            {% for sp in specializations %}
+            <option value="{{ sp }}" {% if filters.specialization == sp %}selected{% endif %}>{{ sp }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button type="submit" class="btn-filter">Search</button>
+        <a href="{{ url_for('find_doctors') }}" class="btn-clear">Clear</a>
+      </form>
+    </div>
+
+    <!-- Results -->
+    <div class="results-header">
+      <div class="results-count">{{ doctors|length }} doctor{{ 's' if doctors|length != 1 }} found</div>
+    </div>
+
+    {% if doctors %}
+    <div class="doctors-grid">
+      {% for doctor in doctors %}
+      <div class="doctor-card">
+        <div class="card-top">
+          {% if doctor.profile_photo %}
+            <img src="{{ url_for('static', filename=doctor.profile_photo) }}" alt="Dr. {{ doctor.full_name }}" class="card-avatar" />
+          {% else %}
+            <div class="card-avatar-placeholder">👨‍⚕️</div>
+          {% endif %}
+          <div>
+            <div class="card-name">Dr. {{ doctor.full_name }}</div>
+            <div class="card-spec">{{ doctor.specialization }}</div>
+            <div class="card-qual">{{ doctor.qualification }}</div>
+          </div>
+        </div>
+        <div class="card-details">
+          <span>🏥 {{ doctor.hospital_name }}</span>
+          <span>📍 {{ doctor.city }}, {{ doctor.district }}, {{ doctor.state }}</span>
+          <span>⏱️ {{ doctor.experience_years }} yrs experience</span>
+          {% if doctor.available_days %}
+          <span>📅 {{ doctor.available_days }}{% if doctor.available_time %} · {{ doctor.available_time }}{% endif %}</span>
+          {% endif %}
+        </div>
+        <div class="card-fee">
+          <span class="fee-amount">₹{{ doctor.consultation_fee }}</span>
+          <a href="{{ url_for('book_appointment', doctor_id=doctor.id) }}" class="btn-book">Book Appointment</a>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-find">
+      <div class="icon">🩺</div>
+      <h3>No doctors found</h3>
+      <p>Try adjusting your search filters or check back later.</p>
+    </div>
+    {% endif %}
+
+  </div>
+</section>
+{% endblock %}

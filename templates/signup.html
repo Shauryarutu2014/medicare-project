@@ -1,70 +1,445 @@
 {% extends "base.html" %}
-{% block title %}Sign Up — Medicare{% endblock %}
+{% block title %}Create Account — Medicare{% endblock %}
+
+{% block extra_head %}
+<style>
+/* ── Page Shell ── */
+.reg-page { background: #f0f4ff; min-height: 100vh; padding: 40px 16px 60px; }
+.reg-wrap  { max-width: 780px; margin: 0 auto; }
+
+/* ── Header ── */
+.reg-hdr { text-align:center; margin-bottom: 32px; }
+.reg-hdr .reg-badge { display:inline-flex;align-items:center;gap:8px;background:#4f46e5;color:#fff;padding:6px 18px;border-radius:30px;font-size:.82rem;font-weight:700;margin-bottom:14px; }
+.reg-hdr h1 { font-size:1.9rem;font-weight:900;color:#1e293b;margin:0 0 6px; }
+.reg-hdr p  { color:#64748b;font-size:.92rem;margin:0; }
+
+/* ── Card ── */
+.reg-card { background:#fff;border-radius:20px;box-shadow:0 4px 32px rgba(0,0,0,.08);overflow:hidden; }
+
+/* ── Progress steps ── */
+.reg-steps { display:flex;border-bottom:1.5px solid #f1f5f9; }
+.reg-step  { flex:1;padding:14px 8px;text-align:center;font-size:.72rem;font-weight:700;color:#94a3b8;border-bottom:3px solid transparent;cursor:pointer;transition:.2s;user-select:none; }
+.reg-step.active  { color:#4f46e5;border-bottom-color:#4f46e5;background:#f5f3ff; }
+.reg-step.done    { color:#16a34a;border-bottom-color:#16a34a; }
+.reg-step span.snum { display:block;width:24px;height:24px;border-radius:50%;background:#e2e8f0;color:#64748b;font-size:.8rem;line-height:24px;margin:0 auto 4px;font-weight:800; }
+.reg-step.active span.snum { background:#4f46e5;color:#fff; }
+.reg-step.done span.snum   { background:#16a34a;color:#fff; }
+
+/* ── Panels ── */
+.reg-panels { padding: 28px 32px 20px; }
+.reg-panel  { display: none; }
+.reg-panel.visible { display: block; }
+
+.panel-title { font-size:1rem;font-weight:800;color:#1e293b;margin:0 0 20px;padding-bottom:10px;border-bottom:1px solid #f1f5f9; }
+
+/* ── Field grid ── */
+.fg   { display:grid;grid-template-columns:1fr 1fr;gap:16px; }
+.fg-3 { display:grid;grid-template-columns:1fr 1fr 1fr;gap:16px; }
+.fc   { grid-column:1/-1; } /* full column */
+
+.ff { margin-bottom:0; }
+.ff label { display:block;font-size:.82rem;font-weight:700;color:#374151;margin-bottom:5px; }
+.ff label .req { color:#ef4444;margin-left:2px; }
+.ff input,.ff select,.ff textarea {
+  width:100%;padding:9px 13px;border:1.5px solid #e2e8f0;border-radius:9px;
+  font-size:.9rem;color:#1e293b;background:#f8fafc;box-sizing:border-box;
+  transition:border-color .2s,background .2s;font-family:inherit;
+}
+.ff input:focus,.ff select:focus,.ff textarea:focus {
+  outline:none;border-color:#4f46e5;background:#fff;
+}
+.ff .hint { font-size:.73rem;color:#94a3b8;margin-top:3px; }
+.ff .err  { font-size:.73rem;color:#ef4444;margin-top:3px;display:none; }
+.ff.has-err input,.ff.has-err select { border-color:#ef4444; }
+.ff.has-err .err { display:block; }
+
+/* Password strength */
+.pw-bar-wrap { height:4px;background:#e2e8f0;border-radius:4px;margin-top:6px; }
+.pw-bar      { height:100%;width:0;border-radius:4px;transition:width .3s,background .3s; }
+.pw-label    { font-size:.72rem;color:#94a3b8;margin-top:3px; }
+
+/* ── Navigation buttons ── */
+.reg-nav { display:flex;justify-content:space-between;align-items:center;padding:16px 32px 24px;border-top:1px solid #f1f5f9;gap:12px; }
+.btn-back { background:#f1f5f9;color:#374151;border:none;border-radius:10px;padding:11px 26px;font-size:.9rem;font-weight:700;cursor:pointer; }
+.btn-back:hover { background:#e2e8f0; }
+.btn-next { background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;border:none;border-radius:10px;padding:11px 26px;font-size:.9rem;font-weight:700;cursor:pointer;flex:1;max-width:220px; }
+.btn-next:hover { opacity:.88; }
+.btn-submit { background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;border:none;border-radius:10px;padding:11px 26px;font-size:.9rem;font-weight:700;cursor:pointer;flex:1;max-width:220px; }
+.btn-submit:hover { opacity:.88; }
+
+/* ── T&C ── */
+.tc-box { display:flex;align-items:flex-start;gap:10px;background:#f8fafc;border:1.5px solid #e0e7ff;border-radius:10px;padding:12px 14px; }
+.tc-box input { width:17px;height:17px;margin-top:2px;accent-color:#4f46e5;flex-shrink:0;cursor:pointer; }
+.tc-box label { font-size:.85rem;color:#374151;line-height:1.5;cursor:pointer; }
+.tc-box a { color:#4f46e5;font-weight:600; }
+
+/* Signin link */
+.reg-signin { text-align:center;padding:12px 0 0;font-size:.88rem;color:#64748b; }
+.reg-signin a { color:#4f46e5;font-weight:700; }
+
+@media(max-width:640px){ .fg,.fg-3{grid-template-columns:1fr;} .reg-panels{padding:20px 18px 16px;} .reg-nav{padding:14px 18px 20px;} .reg-step{font-size:.65rem;} }
+</style>
+{% endblock %}
 
 {% block content %}
-<section class="auth-section">
-  <div class="auth-container">
-    <div class="auth-left">
-      <div class="auth-logo-wrap">
+<div class="reg-page">
+  <div class="reg-wrap">
+
+    <div class="reg-hdr">
+      <div class="reg-badge">🏥 Medicare Registration</div>
+      <h1>Create Your Patient Account</h1>
+      <p>Complete all sections to register. All fields marked <span style="color:#ef4444;">*</span> are mandatory.</p>
+    </div>
+
+    <div class="reg-card">
+
+      <!-- Progress Steps -->
+      <div class="reg-steps" id="regSteps">
+        <div class="reg-step active" data-panel="0"><span class="snum">1</span>Personal</div>
+        <div class="reg-step"       data-panel="1"><span class="snum">2</span>Address</div>
+        <div class="reg-step"       data-panel="2"><span class="snum">3</span>Medical</div>
+        <div class="reg-step"       data-panel="3"><span class="snum">4</span>Emergency</div>
+        <div class="reg-step"       data-panel="4"><span class="snum">5</span>Account</div>
       </div>
-      <div class="auth-brand">
-        <h2>Join Medicare Today</h2>
-        <p>Create your free account and start your health journey in seconds.</p>
-      </div>
-      <ul class="auth-perks">
-        <li><span class="perk-check">✓</span> 300+ evidence-based health tips</li>
-        <li><span class="perk-check">✓</span> 24 guided yoga poses</li>
-        <li><span class="perk-check">✓</span> Smart medicine suggestions</li>
-        <li><span class="perk-check">✓</span> Personal health history tracking</li>
-        <li><span class="perk-check">✓</span> Downloadable health reports</li>
+
+      <form id="regForm" action="{{ url_for('signup') }}" method="POST" novalidate>
+
+        <div class="reg-panels">
+
+          <!-- Panel 0: Personal Details -->
+          <div class="reg-panel visible" id="panel-0">
+            <div class="panel-title">👤 Personal Details</div>
+            <div class="fg">
+              <div class="ff fc">
+                <label>Full Name <span class="req">*</span></label>
+                <input type="text" name="full_name" id="full_name" placeholder="As per government ID" required minlength="3" autocomplete="name" />
+                <div class="err" id="err-full_name">Full name is required (min 3 characters).</div>
+              </div>
+              <div class="ff fc">
+                <label>Username <span class="req">*</span></label>
+                <input type="text" name="username" id="username" placeholder="Choose a unique username" required minlength="3" autocomplete="username" />
+                <div class="hint">Used to log in. Letters, numbers and underscores only.</div>
+                <div class="err" id="err-username">Username is required (min 3 chars, letters/numbers/underscore).</div>
+              </div>
+              <div class="ff">
+                <label>Date of Birth <span class="req">*</span></label>
+                <input type="date" name="dob" id="dob" required max="{{ now_date }}" autocomplete="bday" />
+                <div class="hint">Age is calculated automatically.</div>
+                <div class="err" id="err-dob">Please enter a valid date of birth in the past.</div>
+              </div>
+              <div class="ff">
+                <label>Gender <span class="req">*</span></label>
+                <select name="gender" id="gender" required>
+                  <option value="">-- Select Gender --</option>
+                  <option value="Male">Male</option>
+                  <option value="Female">Female</option>
+                  <option value="Other">Other</option>
+                </select>
+                <div class="err" id="err-gender">Please select a gender.</div>
+              </div>
+              <div class="ff">
+                <label>Mobile Number <span class="req">*</span></label>
+                <input type="tel" name="mobile" id="mobile" placeholder="10-digit mobile number" required autocomplete="tel" />
+                <div class="hint">Enter digits only, 10–15 characters.</div>
+                <div class="err" id="err-mobile">Enter a valid mobile number (10–15 digits).</div>
+              </div>
+              <div class="ff fc">
+                <label>Email Address <span class="req">*</span></label>
+                <input type="email" name="email" id="email" placeholder="you@example.com" required autocomplete="email" />
+                <div class="err" id="err-email">Enter a valid email address.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 1: Address -->
+          <div class="reg-panel" id="panel-1">
+            <div class="panel-title">🏠 Residential Address</div>
+            <div class="fg">
+              <div class="ff fc">
+                <label>Complete Address <span class="req">*</span></label>
+                <input type="text" name="address" id="address" placeholder="House No., Street, Area…" required autocomplete="street-address" />
+                <div class="err" id="err-address">Residential address is required.</div>
+              </div>
+              <div class="ff">
+                <label>State <span class="req">*</span></label>
+                <select name="state" id="state" required>
+                  <option value="">-- Select State --</option>
+                  <option>Andhra Pradesh</option><option>Arunachal Pradesh</option>
+                  <option>Assam</option><option>Bihar</option><option>Chhattisgarh</option>
+                  <option>Goa</option><option>Gujarat</option><option>Haryana</option>
+                  <option>Himachal Pradesh</option><option>Jharkhand</option>
+                  <option>Karnataka</option><option>Kerala</option>
+                  <option>Madhya Pradesh</option><option>Maharashtra</option>
+                  <option>Manipur</option><option>Meghalaya</option><option>Mizoram</option>
+                  <option>Nagaland</option><option>Odisha</option><option>Punjab</option>
+                  <option>Rajasthan</option><option>Sikkim</option><option>Tamil Nadu</option>
+                  <option>Telangana</option><option>Tripura</option>
+                  <option>Uttar Pradesh</option><option>Uttarakhand</option>
+                  <option>West Bengal</option>
+                  <option>Andaman and Nicobar Islands</option>
+                  <option>Chandigarh</option><option>Dadra and Nagar Haveli and Daman and Diu</option>
+                  <option>Delhi</option><option>Jammu and Kashmir</option>
+                  <option>Ladakh</option><option>Lakshadweep</option><option>Puducherry</option>
+                </select>
+                <div class="err" id="err-state">Please select a state.</div>
+              </div>
+              <div class="ff">
+                <label>District <span class="req">*</span></label>
+                <input type="text" name="district" id="district" placeholder="District" required />
+                <div class="err" id="err-district">District is required.</div>
+              </div>
+              <div class="ff">
+                <label>City / Town <span class="req">*</span></label>
+                <input type="text" name="city" id="city" placeholder="City or Town" required autocomplete="address-level2" />
+                <div class="err" id="err-city">City is required.</div>
+              </div>
+              <div class="ff">
+                <label>PIN Code <span class="req">*</span></label>
+                <input type="text" name="pincode" id="pincode" placeholder="6-digit PIN" required maxlength="6" inputmode="numeric" />
+                <div class="err" id="err-pincode">Enter a valid 6-digit PIN code.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 2: Medical Details -->
+          <div class="reg-panel" id="panel-2">
+            <div class="panel-title">🩸 Medical Details</div>
+            <div class="fg">
+              <div class="ff">
+                <label>Blood Group <span class="req">*</span></label>
+                <select name="blood_group" id="blood_group" required>
+                  <option value="">-- Select Blood Group --</option>
+                  <option value="A+">A+</option>
+                  <option value="A-">A−</option>
+                  <option value="B+">B+</option>
+                  <option value="B-">B−</option>
+                  <option value="AB+">AB+</option>
+                  <option value="AB-">AB−</option>
+                  <option value="O+">O+</option>
+                  <option value="O-">O−</option>
+                </select>
+                <div class="err" id="err-blood_group">Please select your blood group.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 3: Emergency Contact -->
+          <div class="reg-panel" id="panel-3">
+            <div class="panel-title">🆘 Emergency Contact</div>
+            <div class="fg">
+              <div class="ff">
+                <label>Contact Person Name <span class="req">*</span></label>
+                <input type="text" name="emergency_contact_name" id="emergency_contact_name" placeholder="Full name" required />
+                <div class="err" id="err-emergency_contact_name">Name is required.</div>
+              </div>
+              <div class="ff">
+                <label>Relationship <span class="req">*</span></label>
+                <select name="emergency_contact_relationship" id="emergency_contact_relationship" required>
+                  <option value="">-- Select Relationship --</option>
+                  <option>Parent</option><option>Spouse</option><option>Sibling</option>
+                  <option>Child</option><option>Friend</option><option>Guardian</option>
+                  <option>Other</option>
+                </select>
+                <div class="err" id="err-emergency_contact_relationship">Relationship is required.</div>
+              </div>
+              <div class="ff fc">
+                <label>Emergency Contact Mobile <span class="req">*</span></label>
+                <input type="tel" name="emergency_contact_number" id="emergency_contact_number" placeholder="10-digit mobile number" required />
+                <div class="err" id="err-emergency_contact_number">Enter a valid contact number (10–15 digits).</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Panel 4: Account -->
+          <div class="reg-panel" id="panel-4">
+            <div class="panel-title">🔐 Account Security</div>
+            <div class="fg">
+              <div class="ff">
+                <label>Password <span class="req">*</span></label>
+                <input type="password" name="password" id="password" placeholder="Min 8 chars, 1 uppercase, 1 number" required autocomplete="new-password" />
+                <div class="pw-bar-wrap"><div class="pw-bar" id="pwBar"></div></div>
+                <div class="pw-label" id="pwLabel">Enter a password</div>
+                <div class="err" id="err-password">Password must be ≥8 chars with 1 uppercase and 1 number.</div>
+              </div>
+              <div class="ff">
+                <label>Confirm Password <span class="req">*</span></label>
+                <input type="password" name="confirm_password" id="confirm_password" placeholder="Repeat password" required autocomplete="new-password" />
+                <div class="err" id="err-confirm_password">Passwords do not match.</div>
+              </div>
+              <div class="ff fc">
+                <label>Security Check — What is <strong>{{ captcha }}</strong>? <span class="req">*</span></label>
+                <input type="number" name="captcha_answer" id="captcha_answer" placeholder="Enter the answer" required autocomplete="off" />
+                <div class="err" id="err-captcha_answer">Incorrect CAPTCHA answer.</div>
+              </div>
+              <div class="ff fc">
+                <div class="tc-box">
+                  <input type="checkbox" id="user_tc_agree" name="user_tc_agree" required />
+                  <label for="user_tc_agree">
+                    I have read and agree to the
+                    <a href="#" id="openUserTc">User Terms &amp; Conditions and Privacy Policy</a>.
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        </div><!-- /reg-panels -->
+
+        <!-- Navigation -->
+        <div class="reg-nav">
+          <button type="button" class="btn-back" id="btnBack" style="display:none;" onclick="regNav(-1)">← Back</button>
+          <span style="color:#94a3b8;font-size:.82rem;" id="stepLabel">Step 1 of 5</span>
+          <button type="button" class="btn-next" id="btnNext" onclick="regNav(1)">Next →</button>
+          <button type="submit" class="btn-submit" id="btnSubmit" style="display:none;" onclick="return finalSubmit()">✅ Create Account</button>
+        </div>
+
+        <div class="reg-signin">Already have an account? <a href="{{ url_for('signin') }}">Sign in</a></div>
+
+      </form>
+    </div><!-- /reg-card -->
+  </div>
+</div>
+
+<!-- T&C Modal -->
+<div id="userTcModal" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;align-items:center;justify-content:center;">
+  <div style="background:#fff;border-radius:16px;max-width:660px;width:94%;max-height:80vh;display:flex;flex-direction:column;box-shadow:0 8px 48px rgba(0,0,0,.18);">
+    <div style="padding:20px 26px 14px;border-bottom:1.5px solid #e0e7ff;display:flex;align-items:center;justify-content:space-between;">
+      <strong style="font-size:1.05rem;color:#1e293b;">📋 User Terms &amp; Conditions</strong>
+      <button id="closeUserTc" style="background:none;border:none;font-size:1.5rem;cursor:pointer;color:#64748b;line-height:1;">&times;</button>
+    </div>
+    <div style="padding:18px 26px 22px;overflow-y:auto;flex:1;">
+      <ul style="padding-left:20px;margin:0;list-style:disc;">
+        <li style="font-size:.87rem;color:#374151;line-height:1.75;margin-bottom:3px;">Users must provide accurate and truthful personal information.</li>
+        <li style="font-size:.87rem;color:#374151;line-height:1.75;margin-bottom:3px;">Each user is responsible for maintaining the confidentiality of their account credentials.</li>
+        <li style="font-size:.87rem;color:#374151;line-height:1.75;margin-bottom:3px;">Users must not create fake or multiple accounts for fraudulent purposes.</li>
+        <li style="font-size:.87rem;color:#374151;line-height:1.75;margin-bottom:3px;">Appointment bookings are subject to doctor approval.</li>
+        <li style="font-size:.87rem;color:#374151;line-height:1.75;margin-bottom:3px;">A confirmed appointment requires payment of the specified advance amount.</li>
+        <li style="font-size:.87rem;color:#374151;line-height:1.75;margin-bottom:3px;">If advance payment is not completed within the allowed time, the appointment may be cancelled automatically.</li>
+        <li style="font-size:.87rem;color:#374151;line-height:1.75;margin-bottom:3px;">Medicare only provides healthcare management services and does not replace professional medical advice.</li>
+        <li style="font-size:.87rem;color:#374151;line-height:1.75;margin-bottom:3px;">User data is stored securely and will not be shared without permission except where required by law.</li>
+        <li style="font-size:.87rem;color:#374151;line-height:1.75;margin-bottom:3px;">Any misuse of the platform may result in account suspension or permanent removal.</li>
+        <li style="font-size:.87rem;color:#374151;line-height:1.75;margin-bottom:3px;">The advance amount will not be refunded once the appointment is confirmed.</li>
       </ul>
     </div>
-
-    <div class="auth-right">
-      <div class="auth-card">
-        <h1 class="auth-title">Create Account</h1>
-        <p class="auth-subtitle">Already have an account? <a href="{{ url_for('signin') }}">Sign in</a></p>
-
-        <form action="{{ url_for('signup') }}" method="POST" class="auth-form">
-          <div class="form-group">
-            <label for="username">Username</label>
-            <div class="input-wrapper">
-              <span class="input-icon">👤</span>
-              <input type="text" id="username" name="username" placeholder="Choose a username" required minlength="3" autocomplete="username" />
-            </div>
-          </div>
-          <div class="form-group">
-            <label for="email">Email Address</label>
-            <div class="input-wrapper">
-              <span class="input-icon">✉</span>
-              <input type="email" id="email" name="email" placeholder="Enter your email" required autocomplete="email" />
-            </div>
-          </div>
-          <div class="form-group">
-            <label for="password">Password</label>
-            <div class="input-wrapper">
-              <span class="input-icon">🔒</span>
-              <input type="password" id="password" name="password" placeholder="At least 6 characters" required minlength="6" autocomplete="new-password" />
-            </div>
-          </div>
-          <div class="form-group">
-            <label for="confirm_password">Confirm Password</label>
-            <div class="input-wrapper">
-              <span class="input-icon">🔒</span>
-              <input type="password" id="confirm_password" name="confirm_password" placeholder="Repeat your password" required autocomplete="new-password" />
-            </div>
-          </div>
-          <div class="form-group">
-            <label for="captcha_answer">Security Check — What is <strong>{{ captcha }}</strong>?</label>
-            <div class="input-wrapper">
-              <span class="input-icon">🛡</span>
-              <input type="number" id="captcha_answer" name="captcha_answer" placeholder="Enter the answer" required autocomplete="off" />
-            </div>
-          </div>
-          <button type="submit" class="btn btn-primary btn-full">Create Account</button>
-        </form>
-      </div>
-    </div>
   </div>
-</section>
+</div>
+
+{% block extra_scripts %}
+<script>
+(function(){
+  /* ── T&C modal ── */
+  var tcModal = document.getElementById('userTcModal');
+  document.getElementById('openUserTc').addEventListener('click',function(e){ e.preventDefault(); tcModal.style.display='flex'; });
+  document.getElementById('closeUserTc').addEventListener('click',function(){ tcModal.style.display='none'; });
+  tcModal.addEventListener('click',function(e){ if(e.target===tcModal) tcModal.style.display='none'; });
+
+  /* ── Step machine ── */
+  var current = 0, total = 5;
+  var panels = document.querySelectorAll('.reg-panel');
+  var steps  = document.querySelectorAll('.reg-step');
+
+  function updateUI(){
+    panels.forEach(function(p,i){ p.classList.toggle('visible', i===current); });
+    steps.forEach(function(s,i){
+      s.classList.remove('active','done');
+      if(i===current) s.classList.add('active');
+      else if(i<current) s.classList.add('done');
+    });
+    document.getElementById('btnBack').style.display = current===0 ? 'none' : '';
+    document.getElementById('btnNext').style.display   = current===total-1 ? 'none' : '';
+    document.getElementById('btnSubmit').style.display = current===total-1 ? '' : 'none';
+    document.getElementById('stepLabel').textContent = 'Step '+(current+1)+' of '+total;
+  }
+
+  /* ── Validators ── */
+  var validators = {
+    full_name: function(v){ return v.trim().length >= 3; },
+    username: function(v){ return /^\w{3,}$/.test(v.trim()); },
+    email:    function(v){ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()); },
+    dob:      function(v){ if(!v) return false; return new Date(v) < new Date(); },
+    gender:   function(v){ return !!v; },
+    mobile:   function(v){ return /^\+?[0-9]{10,15}$/.test(v.replace(/\s/g,'')); },
+    address:  function(v){ return v.trim().length > 0; },
+    state:    function(v){ return !!v; },
+    district: function(v){ return v.trim().length > 0; },
+    city:     function(v){ return v.trim().length > 0; },
+    pincode:  function(v){ return /^[0-9]{6}$/.test(v); },
+    blood_group: function(v){ return !!v; },
+    emergency_contact_name: function(v){ return v.trim().length > 0; },
+    emergency_contact_relationship: function(v){ return !!v; },
+    emergency_contact_number: function(v){ return /^\+?[0-9]{10,15}$/.test(v.replace(/\s/g,'')); },
+    password: function(v){ return v.length>=8 && /[A-Z]/.test(v) && /[0-9]/.test(v); },
+    confirm_password: function(v){ return v === document.getElementById('password').value; },
+    captcha_answer: function(v){ return v.trim().length > 0; },
+  };
+
+  var panelFields = [
+    ['full_name','username','email','dob','gender','mobile'],
+    ['address','state','district','city','pincode'],
+    ['blood_group'],
+    ['emergency_contact_name','emergency_contact_relationship','emergency_contact_number'],
+    ['password','confirm_password','captcha_answer'],
+  ];
+
+  function validatePanel(panelIdx){
+    var fields = panelFields[panelIdx];
+    var ok = true;
+    fields.forEach(function(name){
+      var el = document.getElementById(name);
+      var errEl = document.getElementById('err-'+name);
+      if(!el) return;
+      var valid = validators[name] ? validators[name](el.value) : !!el.value;
+      el.closest('.ff').classList.toggle('has-err', !valid);
+      if(errEl) errEl.style.display = valid ? 'none' : 'block';
+      if(!valid) ok = false;
+    });
+    return ok;
+  }
+
+  window.regNav = function(dir){
+    if(dir > 0 && !validatePanel(current)) return;
+    current = Math.max(0, Math.min(total-1, current+dir));
+    updateUI();
+    document.querySelector('.reg-card').scrollIntoView({behavior:'smooth',block:'start'});
+  };
+
+  window.finalSubmit = function(){
+    if(!validatePanel(current)) return false;
+    var tc = document.getElementById('user_tc_agree');
+    if(!tc.checked){ alert('Please agree to the Terms & Conditions.'); return false; }
+    return true;
+  };
+
+  /* ── Password strength ── */
+  document.getElementById('password').addEventListener('input',function(){
+    var v = this.value, bar = document.getElementById('pwBar'), lbl = document.getElementById('pwLabel');
+    var score = 0;
+    if(v.length >= 8) score++;
+    if(/[A-Z]/.test(v)) score++;
+    if(/[0-9]/.test(v)) score++;
+    if(/[^A-Za-z0-9]/.test(v)) score++;
+    var colors = ['','#ef4444','#f59e0b','#3b82f6','#16a34a'];
+    var labels = ['','Weak','Fair','Good','Strong'];
+    bar.style.width = (score * 25)+'%';
+    bar.style.background = colors[score] || '#e2e8f0';
+    lbl.textContent = labels[score] || '';
+    lbl.style.color = colors[score] || '#94a3b8';
+  });
+
+  /* ── Inline real-time validation on blur ── */
+  document.querySelectorAll('.ff input, .ff select').forEach(function(el){
+    el.addEventListener('blur',function(){
+      var name = el.name;
+      if(!validators[name]) return;
+      var valid = validators[name](el.value);
+      el.closest('.ff').classList.toggle('has-err', !valid);
+      var errEl = document.getElementById('err-'+name);
+      if(errEl) errEl.style.display = valid ? 'none' : 'block';
+    });
+  });
+
+  updateUI();
+})();
+</script>
+{% endblock %}
 {% endblock %}

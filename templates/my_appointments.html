@@ -1,0 +1,190 @@
+{% extends "base.html" %}
+{% block title %}My Appointments — Medicare{% endblock %}
+
+{% block extra_head %}
+<style>
+.appts-section { padding: 48px 0 80px; min-height: 100vh; background: #f8fafc; }
+.appts-container { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+.appts-hero { margin-bottom: 28px; display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 12px; }
+.appts-hero h1 { font-size: 2rem; font-weight: 800; color: #1e293b; margin: 0 0 4px; }
+.appts-hero p { color: #64748b; margin: 0; }
+.notif-btn { position: relative; display: inline-flex; align-items: center; gap: 7px; background: #4f46e5; color: #fff; padding: 9px 18px; border-radius: 10px; font-size: .9rem; font-weight: 700; text-decoration: none; }
+.notif-btn:hover { background: #4338ca; }
+.notif-badge { background: #ef4444; color: #fff; border-radius: 50%; width: 18px; height: 18px; font-size: .7rem; font-weight: 900; display: flex; align-items: center; justify-content: center; position: absolute; top: -6px; right: -6px; }
+.appts-card { background: #fff; border-radius: 16px; box-shadow: 0 2px 12px rgba(0,0,0,.07); overflow: hidden; }
+.appts-table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.appts-table th { background: #f8fafc; color: #64748b; font-weight: 700; padding: 12px 18px; text-align: left; border-bottom: 1.5px solid #e2e8f0; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; }
+.appts-table td { padding: 14px 18px; border-bottom: 1px solid #f1f5f9; color: #374151; vertical-align: middle; }
+.appts-table tr:last-child td { border-bottom: none; }
+.appts-table tr:hover td { background: #f8fafc; }
+.badge { display: inline-block; padding: 3px 11px; border-radius: 20px; font-size: .78rem; font-weight: 700; }
+.badge-pending { background: #fef9c3; color: #92400e; }
+.badge-accepted { background: #dcfce7; color: #166534; }
+.badge-rejected { background: #fee2e2; color: #991b1b; }
+.badge-completed { background: #e0e7ff; color: #3730a3; }
+.badge-confirmed { background: #d1fae5; color: #065f46; }
+.badge-cancelled { background: #fee2e2; color: #991b1b; }
+.badge-cancelled-by-patient { background: #fee2e2; color: #991b1b; }
+.badge-cancelled-by-doctor { background: #fce7f3; color: #9d174d; }
+.badge-cancelled-by-admin { background: #fef3c7; color: #92400e; }
+.badge-payment-expired { background: #f3f4f6; color: #6b7280; }
+.badge-awaiting-advance-payment { background: #fef9c3; color: #854d0e; }
+.cancel-btn { display: inline-block; background: #ef4444; color: #fff; border: none; border-radius: 7px; padding: 5px 14px; font-size: .82rem; font-weight: 700; cursor: pointer; }
+.cancel-btn:hover { background: #dc2626; }
+.paid-lock-badge { display: inline-block; background: #d1fae5; color: #065f46; border-radius: 7px; padding: 4px 10px; font-size: .75rem; font-weight: 700; }
+/* Modal */
+.cancel-modal-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,.45); z-index:9999; align-items:center; justify-content:center; }
+.cancel-modal-overlay.open { display:flex; }
+.cancel-modal { background:#fff; border-radius:16px; padding:32px 28px; max-width:420px; width:90%; box-shadow:0 8px 40px rgba(0,0,0,.18); }
+.cancel-modal h3 { margin:0 0 10px; font-size:1.1rem; color:#1e293b; }
+.cancel-modal p { color:#64748b; font-size:.9rem; margin:0 0 20px; }
+.cancel-modal-actions { display:flex; gap:10px; justify-content:flex-end; }
+.cancel-modal-actions .btn-back { padding:8px 20px; border-radius:8px; border:1.5px solid #e2e8f0; background:#fff; color:#374151; font-weight:700; cursor:pointer; font-size:.9rem; }
+.cancel-modal-actions .btn-confirm-cancel { padding:8px 20px; border-radius:8px; border:none; background:#ef4444; color:#fff; font-weight:700; cursor:pointer; font-size:.9rem; }
+.cancel-modal-actions .btn-confirm-cancel:hover { background:#dc2626; }
+.doc-info { display: flex; gap: 10px; align-items: center; }
+.doc-mini-avatar { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; flex-shrink: 0; border: 1.5px solid #e0e7ff; }
+.doc-mini-placeholder { width: 38px; height: 38px; border-radius: 50%; background: #e0e7ff; display: flex; align-items: center; justify-content: center; font-size: 1.2rem; flex-shrink: 0; }
+.doc-mini-name { font-weight: 700; color: #1e293b; font-size: .9rem; }
+.doc-mini-hospital { font-size: .8rem; color: #64748b; }
+.join-btn { display: inline-block; background: #0284c7; color: #fff; border-radius: 7px; padding: 5px 14px; font-size: .82rem; font-weight: 700; text-decoration: none; }
+.join-btn:hover { background: #0369a1; }
+.pay-btn { display: inline-block; background: linear-gradient(135deg,#16a34a,#15803d); color: #fff; border-radius: 7px; padding: 5px 14px; font-size: .82rem; font-weight: 700; text-decoration: none; }
+.pay-btn:hover { background: #166534; }
+.pay-expire-warn { font-size: .78rem; color: #ea580c; font-weight: 600; display: block; margin-top: 3px; }
+.empty-appts { text-align: center; padding: 60px 20px; }
+.empty-appts .icon { font-size: 3rem; margin-bottom: 14px; }
+.empty-appts h3 { color: #374151; margin-bottom: 8px; }
+.empty-appts p { color: #94a3b8; margin-bottom: 20px; }
+.btn-find { display: inline-block; background: linear-gradient(135deg,#4f46e5,#7c3aed); color: #fff; border-radius: 10px; padding: 11px 28px; font-size: .95rem; font-weight: 700; text-decoration: none; }
+@media(max-width:768px){ .appts-table{ font-size:.8rem; } .appts-table th, .appts-table td { padding: 10px 10px; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="appts-section">
+  <div class="appts-container">
+    <div class="appts-hero">
+      <div>
+        <h1>📋 My Appointments</h1>
+        <p>View all your booked appointments and their current status.</p>
+      </div>
+      <a href="{{ url_for('patient_notifications') }}" class="notif-btn">
+        🔔 Notifications
+        {% if unread_count and unread_count > 0 %}
+        <span class="notif-badge">{{ unread_count }}</span>
+        {% endif %}
+      </a>
+    </div>
+
+    {% if appointments %}
+    <div class="appts-card">
+      <table class="appts-table">
+        <thead>
+          <tr>
+            <th>Doctor</th>
+            <th>Date</th>
+            <th>Time</th>
+            <th>Type</th>
+            <th>Status</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody>
+        {% for appt in appointments %}
+        <tr>
+          <td>
+            <div class="doc-info">
+              {% if appt.doctor.profile_photo %}
+                <img src="{{ url_for('static', filename=appt.doctor.profile_photo) }}" class="doc-mini-avatar" alt="Dr." />
+              {% else %}
+                <div class="doc-mini-placeholder">👨‍⚕️</div>
+              {% endif %}
+              <div>
+                <div class="doc-mini-name">Dr. {{ appt.doctor.full_name }}</div>
+                <div class="doc-mini-hospital">{{ appt.doctor.hospital_name }}</div>
+              </div>
+            </div>
+          </td>
+          <td>{{ appt.appointment_date.strftime('%d %b %Y') }}</td>
+          <td>{{ appt.appointment_time }}</td>
+          <td>{{ appt.consultation_type }}</td>
+          <td>
+            {% set s_key = appt.status|lower|replace(' ', '-') %}
+            <span class="badge badge-{{ s_key }}">{{ appt.status }}</span>
+            {% if appt.status == 'Accepted' and appt.payment_status == 'Pending' and appt.accepted_at %}
+              <span class="pay-expire-warn">⏳ Pay within 3h</span>
+            {% endif %}
+            {% if appt.payment_status == 'Refund Pending' %}
+              <span class="pay-expire-warn">💸 Refund Pending</span>
+            {% endif %}
+          </td>
+          <td>
+            {% set terminal_statuses = ['Cancelled by Patient','Cancelled by Doctor','Cancelled by Admin','Payment Expired','Completed','Rejected','Cancelled'] %}
+            {% if appt.status == 'Accepted' and appt.payment_status == 'Pending' %}
+              <a href="{{ url_for('payment_page', appt_id=appt.id) }}" class="pay-btn">💳 Pay Now</a>
+              <br><br>
+              <button type="button" class="cancel-btn" onclick="openCancelModal({{ appt.id }})">🚫 Cancel</button>
+            {% elif appt.status == 'Confirmed' and appt.meeting_link %}
+              <a href="{{ appt.meeting_link }}" target="_blank" class="join-btn">🎥 Join Now</a>
+              <br><small class="paid-lock-badge" style="margin-top:4px;display:inline-block;">🔒 Cannot Cancel</small>
+            {% elif appt.status == 'Confirmed' %}
+              <div>
+                <span style="color:#16a34a;font-size:.85rem;font-weight:600;">✅ Confirmed</span>
+                <br><small class="paid-lock-badge" style="margin-top:4px;display:inline-block;">🔒 Cannot Cancel</small>
+              </div>
+            {% elif appt.payment_completed %}
+              <span class="paid-lock-badge">💳 Advance Paid — Cannot Cancel</span>
+            {% elif appt.status == 'Pending' %}
+              <button type="button" class="cancel-btn" onclick="openCancelModal({{ appt.id }})">🚫 Cancel</button>
+            {% elif appt.status not in terminal_statuses %}
+              <button type="button" class="cancel-btn" onclick="openCancelModal({{ appt.id }})">🚫 Cancel</button>
+            {% else %}
+              —
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="empty-appts">
+      <div class="icon">📅</div>
+      <h3>No appointments yet</h3>
+      <p>Find a doctor and book your first appointment.</p>
+      <a href="{{ url_for('find_doctors') }}" class="btn-find">Find a Doctor</a>
+    </div>
+    {% endif %}
+  </div>
+</section>
+
+<!-- Cancel Confirmation Modal -->
+<div class="cancel-modal-overlay" id="cancelModalOverlay">
+  <div class="cancel-modal">
+    <h3>🚫 Cancel Appointment</h3>
+    <p>Are you sure you want to cancel this appointment? This action cannot be undone.</p>
+    <form id="cancelForm" method="POST" action="">
+      <input type="hidden" name="cancellation_reason" value="Cancelled by patient." />
+      <div class="cancel-modal-actions">
+        <button type="button" class="btn-back" onclick="closeCancelModal()">Go Back</button>
+        <button type="submit" class="btn-confirm-cancel">Yes, Cancel Appointment</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function openCancelModal(apptId) {
+  document.getElementById('cancelForm').action = '/appointment/' + apptId + '/cancel';
+  document.getElementById('cancelModalOverlay').classList.add('open');
+}
+function closeCancelModal() {
+  document.getElementById('cancelModalOverlay').classList.remove('open');
+}
+// Close on overlay click
+document.getElementById('cancelModalOverlay').addEventListener('click', function(e) {
+  if (e.target === this) closeCancelModal();
+});
+</script>
+{% endblock %}

@@ -1,0 +1,320 @@
+{% extends "base.html" %}
+{% block title %}Book Appointment — Medicare{% endblock %}
+
+{% block extra_head %}
+<style>
+.book-section { padding: 60px 0 80px; min-height: 100vh; background: linear-gradient(135deg,#f0f9ff,#e0f2fe); }
+.book-container { max-width: 720px; margin: 0 auto; padding: 0 20px; }
+.doctor-summary { background: linear-gradient(135deg,#4f46e5,#7c3aed); border-radius: 16px; padding: 24px 28px; color: #fff; display: flex; gap: 18px; align-items: center; margin-bottom: 28px; }
+.doc-sum-avatar { width: 70px; height: 70px; border-radius: 50%; object-fit: cover; border: 2px solid rgba(255,255,255,.4); flex-shrink: 0; }
+.doc-sum-placeholder { width: 70px; height: 70px; border-radius: 50%; background: rgba(255,255,255,.2); display: flex; align-items: center; justify-content: center; font-size: 2rem; flex-shrink: 0; }
+.doc-sum-name { font-size: 1.25rem; font-weight: 800; margin: 0 0 4px; }
+.doc-sum-info { opacity: .85; font-size: .9rem; }
+.book-card { background: #fff; border-radius: 18px; box-shadow: 0 4px 24px rgba(79,70,229,.1); padding: 36px 40px; }
+.book-card h2 { font-size: 1.3rem; font-weight: 800; color: #1e293b; margin-bottom: 24px; }
+.form-group { margin-bottom: 18px; }
+.form-group label { display: block; font-weight: 600; color: #374151; margin-bottom: 6px; font-size: .9rem; }
+.form-group input, .form-group select, .form-group textarea {
+  width: 100%; padding: 10px 14px; border: 1.5px solid #e2e8f0; border-radius: 10px;
+  font-size: .95rem; color: #1e293b; background: #f8fafc; box-sizing: border-box; transition: border-color .2s;
+}
+.form-group input:focus, .form-group select:focus, .form-group textarea:focus { outline: none; border-color: #4f46e5; background: #fff; }
+.form-group textarea { resize: vertical; min-height: 72px; }
+.radio-group { display: flex; gap: 18px; flex-wrap: wrap; }
+.radio-option { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: .95rem; color: #374151; }
+.radio-option input { width: auto; }
+.btn-confirm { width: 100%; background: linear-gradient(135deg,#4f46e5,#7c3aed); color: #fff; border: none; border-radius: 12px; padding: 14px; font-size: 1rem; font-weight: 700; cursor: pointer; margin-top: 8px; }
+.btn-confirm:hover { opacity: .88; }
+.back-link { display: inline-flex; align-items: center; gap: 6px; color: #4f46e5; font-weight: 600; text-decoration: none; font-size: .9rem; margin-bottom: 20px; }
+
+/* Slot Cards */
+.slot-section { margin-bottom: 20px; }
+.slot-section-title { font-weight: 700; color: #374151; margin-bottom: 10px; font-size: .9rem; display: flex; align-items: center; gap: 8px; }
+.slots-grid { display: flex; flex-wrap: wrap; gap: 8px; }
+.slot-card {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  width: 86px; height: 62px; border-radius: 10px; border: 2px solid transparent;
+  font-size: .82rem; font-weight: 700; cursor: pointer; transition: all .15s;
+  user-select: none; position: relative;
+}
+.slot-card.available { background: #f0fdf4; border-color: #86efac; color: #166534; }
+.slot-card.available:hover { background: #dcfce7; border-color: #4ade80; transform: translateY(-1px); }
+.slot-card.available.selected { background: #16a34a; border-color: #15803d; color: #fff; }
+.slot-card.booked { background: #f1f5f9; border-color: #cbd5e1; color: #94a3b8; cursor: not-allowed; }
+.slot-card.private-assigned { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
+.slot-card.private-assigned:hover { background: #dbeafe; border-color: #60a5fa; }
+.slot-card.private-assigned.selected { background: #2563eb; border-color: #1d4ed8; color: #fff; }
+.slot-card.disabled { background: #f8fafc; border-color: #e2e8f0; color: #cbd5e1; cursor: not-allowed; }
+.slot-status-dot { width: 6px; height: 6px; border-radius: 50%; margin-top: 3px; }
+.slot-card.available .slot-status-dot, .slot-card.available.selected .slot-status-dot { background: #16a34a; }
+.slot-card.booked .slot-status-dot { background: #94a3b8; }
+.slot-card.private-assigned .slot-status-dot { background: #2563eb; }
+.slot-card.available.selected .slot-status-dot { background: #fff; }
+
+.slot-legend { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; font-size: .78rem; }
+.legend-item { display: flex; align-items: center; gap: 5px; color: #64748b; font-weight: 600; }
+.legend-dot { width: 10px; height: 10px; border-radius: 50%; }
+
+.no-slots-msg { background: #fef9c3; border: 1.5px solid #fde68a; border-radius: 10px; padding: 14px 18px; font-size: .88rem; color: #78350f; font-weight: 600; margin-bottom: 16px; }
+
+@media(max-width:640px){ .book-card{padding:24px 16px;} .doctor-summary{flex-direction:column;text-align:center;} .slot-card{width:76px;height:56px;} }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="book-section">
+  <div class="book-container">
+    <a href="{{ url_for('doctor_detail', doctor_id=doctor.id) }}" class="back-link">← Back to Doctor Profile</a>
+
+    <!-- Doctor summary -->
+    <div class="doctor-summary">
+      {% if doctor.profile_photo %}
+        <img src="{{ url_for('static', filename=doctor.profile_photo) }}" alt="Dr. {{ doctor.full_name }}" class="doc-sum-avatar" />
+      {% else %}
+        <div class="doc-sum-placeholder">👨‍⚕️</div>
+      {% endif %}
+      <div>
+        <div class="doc-sum-name">Dr. {{ doctor.full_name }}</div>
+        <div class="doc-sum-info">{{ doctor.specialization }} · {{ doctor.hospital_name }}</div>
+        <div class="doc-sum-info">📍 {{ doctor.city }} · ₹{{ doctor.consultation_fee }}</div>
+        {% if doctor.available_days %}<div class="doc-sum-info">📅 {{ doctor.available_days }}{% if doctor.available_time %} · {{ doctor.available_time }}{% endif %}</div>{% endif %}
+      </div>
+    </div>
+
+    <!-- Booking form -->
+    <div class="book-card">
+      <h2>📅 Book an Appointment</h2>
+
+      <form method="POST" id="bookForm">
+        <div class="form-group">
+          <label for="appointment_date">Appointment Date</label>
+          <input type="date" id="appointment_date" name="appointment_date" value="{{ selected_date or '' }}" required />
+        </div>
+
+        <!-- Slot Cards area -->
+        <div class="form-group">
+          <label>Select Appointment Time</label>
+
+          <!-- Legend -->
+          <div class="slot-legend">
+            <div class="legend-item"><div class="legend-dot" style="background:#16a34a;"></div> Available</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#94a3b8;"></div> Booked</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#2563eb;"></div> Private (assigned to you)</div>
+            <div class="legend-item"><div class="legend-dot" style="background:#e2e8f0;"></div> Disabled</div>
+          </div>
+
+          <div id="slotsContainer">
+            <!-- noSlotsMsg is ALWAYS in DOM; JS controls its visibility -->
+            <div class="no-slots-msg" id="noSlotsMsg" style="{% if slots %}display:none;{% endif %}">
+              📅 Select a date to see available time slots.
+            </div>
+            <div class="slots-grid" id="slotsGrid" style="{% if not slots %}display:none;{% endif %}">
+              {% for slot in slots %}
+              <div class="slot-card {{ slot.state }}{% if slot.is_private and slot.state != 'booked' %} private-assigned{% endif %}"
+                data-time="{{ slot.time }}"
+                data-state="{{ slot.state }}"
+                {% if slot.state in ('booked','disabled') %}title="{% if slot.state=='booked' %}Already booked{% else %}Disabled{% endif %}"{% endif %}
+                onclick="selectSlot(this)">
+                {{ slot.display }}
+                <div class="slot-status-dot"></div>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+
+          <!-- Hidden selected time (no required — validated in JS below) -->
+          <input type="hidden" name="appointment_time" id="appointment_time" />
+          <div id="selectedTimeDisplay" style="margin-top:8px;font-size:.85rem;color:#4f46e5;font-weight:600;display:none;">
+            ✓ Selected: <span id="selectedTimeText"></span>
+          </div>
+          <div id="noSlotError" style="display:none;color:#dc2626;font-size:.82rem;font-weight:600;margin-top:6px;">
+            ⚠️ Please select a time slot to continue.
+          </div>
+          <div id="noDateError" style="display:none;color:#dc2626;font-size:.82rem;font-weight:600;margin-top:6px;">
+            ⚠️ Please select an appointment date.
+          </div>
+          <div id="pastDateError" style="display:none;color:#dc2626;font-size:.82rem;font-weight:600;margin-top:6px;">
+            ⚠️ Appointment date cannot be in the past. Please select today or a future date.
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Consultation Type</label>
+          <div class="radio-group">
+            <label class="radio-option">
+              <input type="radio" name="consultation_type" value="In-Person" checked /> In-Person
+            </label>
+            <label class="radio-option">
+              <input type="radio" name="consultation_type" value="Video" /> Video Consultation
+            </label>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="reason_for_visit">Reason for Visit <span style="color:#ef4444;">*</span></label>
+          <textarea id="reason_for_visit" name="reason_for_visit" placeholder="Briefly describe your symptoms or reason for visit..." required></textarea>
+        </div>
+        <div class="form-group">
+          <label for="notes">Additional Notes (optional)</label>
+          <textarea id="notes" name="notes" placeholder="Any other information for the doctor..."></textarea>
+        </div>
+        <button type="submit" class="btn-confirm" id="submitBtn">Confirm Booking</button>
+      </form>
+    </div>
+
+  </div>
+</section>
+
+<script>
+const doctorId = {{ doctor.id }};
+const dateInput = document.getElementById('appointment_date');
+const slotsGrid = document.getElementById('slotsGrid');
+const noSlotsMsg = document.getElementById('noSlotsMsg');
+const apptTimeInput = document.getElementById('appointment_time');
+const selectedTimeDisplay = document.getElementById('selectedTimeDisplay');
+const selectedTimeText = document.getElementById('selectedTimeText');
+const noSlotError = document.getElementById('noSlotError');
+const noDateError = document.getElementById('noDateError');
+const pastDateError = document.getElementById('pastDateError');
+const submitBtn = document.getElementById('submitBtn');
+
+// Today's date string in YYYY-MM-DD (local timezone)
+const todayStr = (function() {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${mm}-${dd}`;
+})();
+
+if (dateInput) {
+  dateInput.min = todayStr;
+}
+
+function isPastDate(dateStr) {
+  if (!dateStr || dateStr.length < 10) return false;
+  return dateStr < todayStr;
+}
+
+function selectSlot(el) {
+  if (el.dataset.state === 'booked' || el.dataset.state === 'disabled') return;
+  document.querySelectorAll('.slot-card.selected').forEach(c => c.classList.remove('selected'));
+  el.classList.add('selected');
+  apptTimeInput.value = el.dataset.time;
+  selectedTimeText.textContent = el.textContent.trim();
+  selectedTimeDisplay.style.display = 'block';
+  noSlotError.style.display = 'none';
+}
+
+function renderSlots(slotsData) {
+  slotsGrid.innerHTML = '';
+  if (!slotsData || slotsData.length === 0) {
+    noSlotsMsg.style.display = 'block';
+    noSlotsMsg.textContent = '⚠️ No available time slots for this date.';
+    slotsGrid.style.display = 'none';
+    return;
+  }
+  noSlotsMsg.style.display = 'none';
+  slotsGrid.style.display = 'flex';
+  slotsData.forEach(slot => {
+    const div = document.createElement('div');
+    let cls = 'slot-card ' + slot.state;
+    if (slot.is_private && slot.state !== 'booked' && slot.state !== 'disabled') cls += ' private-assigned';
+    div.className = cls;
+    div.dataset.time = slot.time;
+    div.dataset.state = slot.state;
+    const dot = document.createElement('div');
+    dot.className = 'slot-status-dot';
+    div.innerHTML = slot.display;
+    div.appendChild(dot);
+    if (slot.state === 'booked') div.title = 'Already booked';
+    else if (slot.state === 'disabled') div.title = 'Disabled';
+    else div.onclick = function() { selectSlot(this); };
+    slotsGrid.appendChild(div);
+  });
+}
+
+// Debounced slot loader — waits until the user finishes typing a full date
+let slotLoadTimer = null;
+function loadSlotsForDate(date) {
+  if (!date || date.length < 10) return;         // incomplete date
+  if (isPastDate(date)) {
+    pastDateError.style.display = 'block';
+    noSlotsMsg.style.display = 'none';
+    slotsGrid.style.display = 'none';
+    noSlotsMsg.textContent = '📅 Select a date to see available time slots.';
+    return;
+  }
+  pastDateError.style.display = 'none';
+  apptTimeInput.value = '';
+  selectedTimeDisplay.style.display = 'none';
+  noSlotsMsg.textContent = 'Loading slots…';
+  noSlotsMsg.style.display = 'block';
+  slotsGrid.style.display = 'none';
+
+  fetch(`/doctors/${doctorId}/booked-slots?date=${date}`)
+    .then(r => r.json())
+    .then(data => { renderSlots(data.slots || []); })
+    .catch(() => {
+      noSlotsMsg.textContent = '⚠️ Could not load slots. Please try again.';
+      noSlotsMsg.style.display = 'block';
+    });
+}
+
+dateInput.addEventListener('input', function() {
+  const date = this.value;
+  clearTimeout(slotLoadTimer);
+  pastDateError.style.display = 'none';
+  if (date.length === 10) {
+    // Debounce 300ms so rapid keystrokes don't flood the API
+    slotLoadTimer = setTimeout(() => loadSlotsForDate(date), 300);
+  }
+});
+
+dateInput.addEventListener('change', function() {
+  clearTimeout(slotLoadTimer);
+  loadSlotsForDate(this.value);
+});
+
+// On form submit — validate all required fields in JS
+document.getElementById('bookForm').addEventListener('submit', function(e) {
+  const date = dateInput.value;
+
+  // 1. Date required
+  if (!date) {
+    e.preventDefault();
+    noDateError.style.display = 'block';
+    dateInput.focus();
+    return;
+  }
+  noDateError.style.display = 'none';
+
+  // 2. Date must not be in the past
+  if (isPastDate(date)) {
+    e.preventDefault();
+    pastDateError.style.display = 'block';
+    dateInput.focus();
+    return;
+  }
+  pastDateError.style.display = 'none';
+
+  // 3. A time slot must be selected (only when slots are visible)
+  if (slotsGrid.style.display !== 'none' && !apptTimeInput.value) {
+    e.preventDefault();
+    noSlotError.style.display = 'block';
+    slotsGrid.scrollIntoView({ behavior: 'smooth' });
+    return;
+  }
+  noSlotError.style.display = 'none';
+
+  // Disable button to prevent double-submit
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Booking…';
+});
+
+// If a date was pre-selected (error re-render), load its slots immediately
+{% if selected_date %}
+(function() {
+  loadSlotsForDate('{{ selected_date }}');
+})();
+{% endif %}
+</script>
+{% endblock %}

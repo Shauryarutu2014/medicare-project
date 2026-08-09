@@ -1,4 +1,5 @@
 import os
+import re
 import json
 import random
 import csv
@@ -20,6 +21,7 @@ from flask import (
 )
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import generate_password_hash, check_password_hash
+from werkzeug.utils import secure_filename
 
 try:
     from webauthn import (
@@ -44,9 +46,25 @@ except Exception:
 app = Flask(__name__)
 app.secret_key = os.environ.get("SESSION_SECRET", "medicare-dev-secret-key-2024")
 
-# ── Admin Panel SQLAlchemy DB (SQLite) ─────────────────────────────────────────
+# ── PostgreSQL database ────────────────────────────────────────────────────────
+# DATABASE_URL is supplied by the environment (use a Secret for external DBs).
+# Do not add a fallback here: starting against an unintended database could
+# expose or modify the wrong application's data.
+DATABASE_URL = os.environ.get("postgresql+psycopg2://medicare:pMtKL2WDNW3OLTRw3nRwn5p0BfVvitQW@dpg-d9s0fff40ujc73ccm14g-a.virginia-postgres.render.com:5432/medicare_gfdx?sslmode=require")
+
 app.config["SQLALCHEMY_DATABASE_URI"] = "postgresql+psycopg2://medicare:pMtKL2WDNW3OLTRw3nRwn5p0BfVvitQW@dpg-d9s0fff40ujc73ccm14g-a.virginia-postgres.render.com:5432/medicare_gfdx?sslmode=require"
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
+    "pool_pre_ping": True,          # detect stale connections before use
+    "pool_recycle": 280,            # recycle connections every ~4 min (Render idles at 5)
+    "connect_args": {"connect_timeout": 10},
+}
+app.config["UPLOAD_FOLDER"] = os.path.join(os.path.dirname(__file__), "static", "uploads", "doctors")
+app.config["DOCS_FOLDER"] = os.path.join(os.path.dirname(__file__), "static", "uploads", "doctor_docs")
+app.config["ALLOWED_EXTENSIONS"] = {"png", "jpg", "jpeg", "gif", "webp"}
+app.config["ALLOWED_DOC_EXTENSIONS"] = {"png", "jpg", "jpeg", "gif", "webp", "pdf"}
+os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
+os.makedirs(app.config["DOCS_FOLDER"], exist_ok=True)
 admin_db = SQLAlchemy(app)
 
 # ── Admin Panel Models ─────────────────────────────────────────────────────────
@@ -106,6 +124,350 @@ class AdminSearchHistory(admin_db.Model):
     category = admin_db.Column(admin_db.String(80), default="general")
     results_count = admin_db.Column(admin_db.Integer, default=0)
     searched_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+
+# ── Doctor Documents Model (defined before Doctor so relationship resolves) ────
+
+class DoctorDocument(admin_db.Model):
+    __tablename__ = "doctor_documents"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    doctor_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("doctors.id"), nullable=False)
+    doc_type = admin_db.Column(admin_db.String(100), nullable=False)
+    doc_label = admin_db.Column(admin_db.String(150), nullable=True)
+    filename = admin_db.Column(admin_db.String(300), nullable=False)
+    file_path = admin_db.Column(admin_db.String(500), nullable=False)
+    uploaded_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+
+# ── Doctor Management Models ───────────────────────────────────────────────────
+
+class Doctor(admin_db.Model):
+    __tablename__ = "doctors"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    full_name = admin_db.Column(admin_db.String(150), nullable=False)
+    registration_number = admin_db.Column(admin_db.String(100), unique=True, nullable=False)
+    qualification = admin_db.Column(admin_db.String(200), nullable=False)
+    specialization = admin_db.Column(admin_db.String(150), nullable=False)
+    hospital_name = admin_db.Column(admin_db.String(200), nullable=False)
+    state = admin_db.Column(admin_db.String(100), nullable=False)
+    district = admin_db.Column(admin_db.String(100), nullable=False)
+    city = admin_db.Column(admin_db.String(100), nullable=False)
+    address = admin_db.Column(admin_db.Text, nullable=False)
+    phone = admin_db.Column(admin_db.String(20), nullable=False)
+    email = admin_db.Column(admin_db.String(120), unique=True, nullable=False)
+    experience_years = admin_db.Column(admin_db.Integer, default=0)
+    consultation_fee = admin_db.Column(admin_db.Numeric(10, 2), default=0)
+    available_days = admin_db.Column(admin_db.String(200), nullable=True)
+    available_time = admin_db.Column(admin_db.String(200), nullable=True)
+    profile_photo = admin_db.Column(admin_db.String(300), nullable=True)
+    password_hash = admin_db.Column(admin_db.String(255), nullable=False)
+    status = admin_db.Column(admin_db.String(20), default="pending")  # pending, approved, rejected
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+    # Extended fields
+    dob = admin_db.Column(admin_db.Date, nullable=True)
+    upi_id = admin_db.Column(admin_db.String(100), nullable=True)
+    bank_account_holder = admin_db.Column(admin_db.String(150), nullable=True)
+    appointments = admin_db.relationship(
+        "Appointment", backref="doctor", lazy=True, foreign_keys="Appointment.doctor_id"
+    )
+    documents = admin_db.relationship(
+        "DoctorDocument", backref="doctor_doc", lazy=True, cascade="all, delete-orphan"
+    )
+
+    def check_password(self, password):
+        return _bcrypt.checkpw(password.encode(), self.password_hash.encode())
+
+    @property
+    def total_patients(self):
+        return len(set(a.patient_id for a in self.appointments))
+
+    @property
+    def todays_appointments(self):
+        today = datetime.utcnow().date()
+        return [a for a in self.appointments if a.appointment_date == today]
+
+    @property
+    def upcoming_appointments(self):
+        today = datetime.utcnow().date()
+        return sorted(
+            [a for a in self.appointments if a.appointment_date > today],
+            key=lambda x: x.appointment_date
+        )
+
+    @property
+    def previous_appointments(self):
+        today = datetime.utcnow().date()
+        return sorted(
+            [a for a in self.appointments if a.appointment_date < today],
+            key=lambda x: x.appointment_date, reverse=True
+        )
+
+
+class Appointment(admin_db.Model):
+    __tablename__ = "appointments"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    patient_id = admin_db.Column(admin_db.Integer, nullable=False)  # references users(id)
+    patient_name = admin_db.Column(admin_db.String(150), nullable=False)
+    patient_email = admin_db.Column(admin_db.String(120), nullable=True)
+    doctor_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("doctors.id"), nullable=False)
+    appointment_date = admin_db.Column(admin_db.Date, nullable=False)
+    appointment_time = admin_db.Column(admin_db.String(50), nullable=False)
+    consultation_type = admin_db.Column(admin_db.String(50), default="In-Person")
+    status = admin_db.Column(admin_db.String(50), default="Pending")  # Pending, Accepted, Rejected, Completed, Confirmed, Cancelled, Cancelled by Patient, Cancelled by Doctor, Cancelled by Admin, Payment Expired
+    meeting_link = admin_db.Column(admin_db.Text, nullable=True)
+    notes = admin_db.Column(admin_db.Text, nullable=True)
+    reason_for_visit = admin_db.Column(admin_db.Text, nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+    payment_status = admin_db.Column(admin_db.String(20), default="Pending")  # Pending, Completed, Expired, Refund Pending
+    accepted_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    # Cancellation tracking
+    payment_completed = admin_db.Column(admin_db.Boolean, default=False, nullable=False)
+    cancelled_by = admin_db.Column(admin_db.String(50), nullable=True)   # 'patient', 'doctor', 'admin', 'system'
+    cancelled_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    cancellation_reason = admin_db.Column(admin_db.Text, nullable=True)
+
+
+# ── Notifications Model ────────────────────────────────────────────────────────
+
+class Notification(admin_db.Model):
+    __tablename__ = "notifications"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    recipient_type = admin_db.Column(admin_db.String(20), nullable=False)  # 'patient' or 'doctor'
+    recipient_id = admin_db.Column(admin_db.Integer, nullable=False)
+    message = admin_db.Column(admin_db.Text, nullable=False)
+    is_read = admin_db.Column(admin_db.Boolean, default=False)
+    appointment_id = admin_db.Column(admin_db.Integer, nullable=True)
+    notif_type = admin_db.Column(admin_db.String(50), nullable=True)  # submitted, accepted, rejected, payment_reminder, payment_done, confirmed, cancelled, new_appointment, payment_received
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+
+# ── Demo Payment Settings Model ───────────────────────────────────────────────
+
+class DemoPaymentSettings(admin_db.Model):
+    __tablename__ = "payment_demo"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    demo_pin = admin_db.Column(admin_db.String(10), nullable=False, default="1234")
+    updated_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+    @staticmethod
+    def get_pin():
+        s = admin_db.session.query(DemoPaymentSettings).first()
+        if not s:
+            s = DemoPaymentSettings(demo_pin="1234")
+            admin_db.session.add(s)
+            admin_db.session.commit()
+        return s.demo_pin
+
+
+# ── Doctor Slots Model ────────────────────────────────────────────────────────
+
+class DoctorSlot(admin_db.Model):
+    """
+    Represents one bookable appointment slot for a doctor.
+    - Recurring (weekly): slot_date=NULL, day_of_week='Monday' etc.
+    - One-off custom: slot_date=<date>, day_of_week=NULL
+    """
+    __tablename__ = "doctor_slots"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    doctor_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("doctors.id"), nullable=False)
+    slot_date = admin_db.Column(admin_db.Date, nullable=True)       # NULL = recurring
+    day_of_week = admin_db.Column(admin_db.String(12), nullable=True)  # 'Monday' … for recurring
+    slot_time = admin_db.Column(admin_db.String(8), nullable=False)    # 'HH:MM' 24-hr
+    slot_type = admin_db.Column(admin_db.String(10), default="auto")   # 'auto' | 'custom'
+    status = admin_db.Column(admin_db.String(12), default="available") # 'available' | 'disabled'
+    is_private = admin_db.Column(admin_db.Boolean, default=False)
+    assigned_username = admin_db.Column(admin_db.String(100), nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+    doctor = admin_db.relationship("Doctor", backref=admin_db.backref("slots", lazy=True))
+
+
+# ── Doctor Clinical Notes Model ───────────────────────────────────────────────
+
+class DoctorNote(admin_db.Model):
+    """
+    Clinical notes written by the doctor for a specific appointment.
+    One note per appointment. Visible only to the treating doctor (and admin).
+    """
+    __tablename__ = "doctor_notes"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    appointment_id = admin_db.Column(
+        admin_db.Integer,
+        admin_db.ForeignKey("appointments.id", ondelete="CASCADE"),
+        nullable=False, unique=True
+    )
+    doctor_id = admin_db.Column(
+        admin_db.Integer, admin_db.ForeignKey("doctors.id"), nullable=False
+    )
+    patient_id = admin_db.Column(admin_db.Integer, nullable=False)  # mirrors appointments.patient_id
+    chief_complaint = admin_db.Column(admin_db.Text, nullable=True)
+    present_illness  = admin_db.Column(admin_db.Text, nullable=True)
+    diagnosis        = admin_db.Column(admin_db.Text, nullable=True)
+    clinical_findings= admin_db.Column(admin_db.Text, nullable=True)
+    investigation    = admin_db.Column(admin_db.Text, nullable=True)
+    treatment_plan   = admin_db.Column(admin_db.Text, nullable=True)
+    followup_date    = admin_db.Column(admin_db.Date, nullable=True)
+    notes_text       = admin_db.Column(admin_db.Text, nullable=True)
+    created_at  = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+    updated_at  = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+    appointment = admin_db.relationship(
+        "Appointment",
+        backref=admin_db.backref("doctor_note", uselist=False, cascade="all,delete-orphan")
+    )
+    doctor = admin_db.relationship(
+        "Doctor", backref=admin_db.backref("clinical_notes", lazy=True)
+    )
+
+
+# ─── Slot helpers ─────────────────────────────────────────────────────────────
+
+def _parse_hhmm(t_str):
+    """Return datetime.time from 'HH:MM', 'H:MM AM/PM', or similar. Returns None on failure."""
+    if not t_str:
+        return None
+    t_str = t_str.strip()
+    for fmt in ("%H:%M", "%I:%M %p", "%I:%M%p", "%I %p"):
+        try:
+            return datetime.strptime(t_str, fmt).time()
+        except Exception:
+            pass
+    return None
+
+
+# Mapping from 3-letter abbreviations to full weekday names
+_DAY_SHORT_TO_FULL = {
+    "Mon": "Monday", "Tue": "Tuesday", "Wed": "Wednesday",
+    "Thu": "Thursday", "Fri": "Friday", "Sat": "Saturday", "Sun": "Sunday",
+}
+
+def _normalize_day(d):
+    """Return full weekday name regardless of whether input is abbreviated or full."""
+    d = d.strip()
+    return _DAY_SHORT_TO_FULL.get(d, d)
+
+
+def generate_auto_slots(doctor):
+    """
+    Re-generate 30-min recurring slots from doctor.available_time for every
+    day in doctor.available_days.  Handles both '09:00-17:00' (24 h) and
+    '9:00 AM - 5:00 PM' (12 h) formats.  Day abbreviations ('Mon') are
+    normalised to full names ('Monday') before storing.
+    Deletes existing auto-slots first.
+    """
+    # Delete old auto slots
+    admin_db.session.query(DoctorSlot).filter_by(
+        doctor_id=doctor.id, slot_type="auto"
+    ).delete()
+
+    avail_time = (doctor.available_time or "").strip()
+    if not avail_time:
+        return
+
+    # Support both "HH:MM-HH:MM" and "H:MM AM - H:MM PM" separators
+    if " - " in avail_time:
+        parts = avail_time.split(" - ", 1)
+    elif "-" in avail_time:
+        # Careful: "09:00-17:00" — split only on the dash that is NOT inside a time
+        # There is exactly one such dash in a valid 24-h range string.
+        parts = avail_time.split("-", 1)
+    else:
+        return
+
+    if len(parts) != 2:
+        return
+    from_t = _parse_hhmm(parts[0])
+    to_t = _parse_hhmm(parts[1])
+    if not from_t or not to_t or from_t >= to_t:
+        return
+
+    days = [_normalize_day(d) for d in (doctor.available_days or "").split(",") if d.strip()]
+    if not days:
+        return
+
+    from datetime import timedelta as _td
+    from datetime import datetime as _dt
+    base = _dt(2000, 1, 1, from_t.hour, from_t.minute)
+    end = _dt(2000, 1, 1, to_t.hour, to_t.minute)
+    times = []
+    cur = base
+    while cur <= end:
+        times.append(cur.strftime("%H:%M"))
+        cur += _td(minutes=30)
+
+    for day in days:
+        for t in times:
+            slot = DoctorSlot(
+                doctor_id=doctor.id,
+                day_of_week=day,
+                slot_time=t,
+                slot_type="auto",
+                status="available",
+            )
+            admin_db.session.add(slot)
+
+
+def get_slots_for_date(doctor_id, target_date, patient_username=None):
+    """
+    Return list of slot dicts for a specific date.
+    Filters private slots to only the assigned username.
+    Marks each slot with 'booked' if an active appointment exists.
+    """
+    day_name = target_date.strftime("%A")
+
+    # Recurring slots matching the weekday
+    recurring = admin_db.session.query(DoctorSlot).filter_by(
+        doctor_id=doctor_id, day_of_week=day_name, slot_date=None
+    ).filter(DoctorSlot.status != "disabled").all()
+
+    # Date-specific slots
+    specific = admin_db.session.query(DoctorSlot).filter_by(
+        doctor_id=doctor_id, slot_date=target_date
+    ).filter(DoctorSlot.status != "disabled").all()
+
+    all_slots = list(recurring) + list(specific)
+
+    # Get booked times for this date
+    booked_times = set(
+        r[0] for r in admin_db.session.query(Appointment.appointment_time)
+        .filter_by(doctor_id=doctor_id, appointment_date=target_date)
+        .filter(Appointment.status.notin_(["Rejected", "Cancelled"]))
+        .all()
+    )
+
+    result = []
+    seen_times = set()
+    for s in sorted(all_slots, key=lambda x: x.slot_time):
+        # Skip duplicate times (custom overrides auto for same time)
+        if s.slot_time in seen_times:
+            continue
+        seen_times.add(s.slot_time)
+
+        # Private slot visibility
+        if s.is_private:
+            if not patient_username or s.assigned_username != patient_username:
+                continue
+
+        state = "booked" if s.slot_time in booked_times else "available"
+        if s.status == "disabled":
+            state = "disabled"
+
+        # Display label: convert HH:MM → 12-hr
+        try:
+            display = datetime.strptime(s.slot_time, "%H:%M").strftime("%I:%M %p").lstrip("0")
+        except Exception:
+            display = s.slot_time
+
+        result.append({
+            "id": s.id,
+            "time": s.slot_time,
+            "display": display,
+            "state": state,
+            "is_private": s.is_private,
+            "assigned_username": s.assigned_username,
+        })
+
+    return result
 
 
 ADMIN_PANEL_ACCOUNTS = [
@@ -243,10 +605,59 @@ def get_origin():
     return request.host_url.rstrip("/")
 
 
+# ── Migrate existing tables with new columns ──────────────────────────────────
+
+def migrate_db():
+    """Safely add new columns to existing PostgreSQL tables."""
+    conn = get_db()
+    cur = conn.cursor()
+    migrations = [
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS dob DATE",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS upi_id VARCHAR(100)",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS bank_account_holder VARCHAR(150)",
+        "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS payment_status VARCHAR(20) DEFAULT 'Pending'",
+        "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMP",
+        "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS reason_for_visit TEXT",
+        # Cancellation policy columns
+        "ALTER TABLE appointments ALTER COLUMN status TYPE VARCHAR(50)",
+        "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS payment_completed BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS cancelled_by VARCHAR(50)",
+        "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS cancelled_at TIMESTAMP",
+        "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS cancellation_reason TEXT",
+        # ── Patient profile columns on users table ────────────────────────────
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS reg_number VARCHAR(20)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS dob DATE",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS gender VARCHAR(20)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS mobile VARCHAR(20)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS address TEXT",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS blood_group VARCHAR(10)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS emergency_contact VARCHAR(100)",
+        # ── Extended patient profile (v2) ─────────────────────────────────────
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS state VARCHAR(100)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS district VARCHAR(100)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS city VARCHAR(100)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS pincode VARCHAR(10)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS emergency_contact_name VARCHAR(100)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS emergency_contact_relationship VARCHAR(60)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS emergency_contact_number VARCHAR(20)",
+        # Backfill reg_number for users registered before this migration
+        "UPDATE users SET reg_number = 'MED' || LPAD(id::text, 6, '0') WHERE reg_number IS NULL",
+    ]
+    for sql in migrations:
+        try:
+            cur.execute(sql)
+        except Exception as e:
+            print(f"Migration warning: {e}")
+    conn.commit()
+    cur.close()
+    conn.close()
+
+
 # ── Initialize admin panel DB at startup ──────────────────────────────────────
 with app.app_context():
     admin_db.create_all()
     seed_admin_panel()
+
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -263,12 +674,6 @@ ADMIN_DISPLAY = {
     "shauryagadekar_admin2026": "Shaurya Gadekar",
     "harshthakre_admin2026":    "Harsh Thakre",
 }
-# ══════════════════════════════════════════════════════════════════════════════
-DATABASE_URL = os.environ.get(
-    "DATABASE_URL",
-    "postgresql+psycopg2://medicare:pMtKL2WDNW3OLTRw3nRwn5p0BfVvitQW@dpg-d9s0fff40ujc73ccm14g-a.virginia-postgres.render.com:5432/medicare_gfdx?sslmode=require"
-)
-
 def get_db():
     return psycopg2.connect(
         host="dpg-d9s0fff40ujc73ccm14g-a.virginia-postgres.render.com",
@@ -305,6 +710,12 @@ def init_db():
     conn.commit()
     cur.close()
     conn.close()
+
+
+try:
+    migrate_db()
+except Exception as _me:
+    print(f"DB migration skipped: {_me}")
 
 
 def login_required(f):
@@ -669,68 +1080,150 @@ def index():
     return render_template("index.html")
 
 
+def _is_profile_complete(user_row):
+    """Return True if all mandatory profile fields are filled."""
+    if not user_row:
+        return False
+    required = ["dob", "gender", "mobile", "blood_group", "state", "city",
+                "emergency_contact_name", "emergency_contact_number"]
+    return all(user_row.get(f) for f in required)
+
+
 @app.route("/signup", methods=["GET", "POST"])
 def signup():
     if request.method == "POST":
+        # ── Personal ────────────────────────────────────────────────────────
+        full_name = request.form.get("full_name", "").strip()
+        username  = request.form.get("username", "").strip()
+        email     = request.form.get("email", "").strip()
+        dob_str   = request.form.get("dob", "").strip()
+        gender    = request.form.get("gender", "").strip()
+        mobile    = request.form.get("mobile", "").strip()
 
-        username = request.form.get("username", "").strip()
-        email = request.form.get("email", "").strip()
-        password = request.form.get("password", "")
-        confirm = request.form.get("confirm_password", "")
-        captcha_answer = request.form.get("captcha_answer", "").strip()
-        captcha_expected = session.get("captcha_answer")
+        # ── Address ─────────────────────────────────────────────────────────
+        address   = request.form.get("address", "").strip()
+        state     = request.form.get("state", "").strip()
+        district  = request.form.get("district", "").strip()
+        city      = request.form.get("city", "").strip()
+        pincode   = request.form.get("pincode", "").strip()
 
-        # ---------------- VALIDATION ----------------
-        if not username or not email or not password:
-            flash("All fields are required.", "danger")
-            return redirect(url_for("signup"))
+        # ── Medical ─────────────────────────────────────────────────────────
+        blood_group = request.form.get("blood_group", "").strip()
 
+        # ── Emergency Contact ────────────────────────────────────────────────
+        ec_name         = request.form.get("emergency_contact_name", "").strip()
+        ec_relationship = request.form.get("emergency_contact_relationship", "").strip()
+        ec_number       = request.form.get("emergency_contact_number", "").strip()
+
+        # ── Auth ─────────────────────────────────────────────────────────────
+        password        = request.form.get("password", "")
+        confirm         = request.form.get("confirm_password", "")
+        captcha_answer  = request.form.get("captcha_answer", "").strip()
+        captcha_expected= session.get("captcha_answer")
+
+        # ── Server-side validation ───────────────────────────────────────────
+        errors = []
+        if not username:
+            errors.append("Full name is required.")
+        if not email or not re.match(r'^[^@\s]+@[^@\s]+\.[^@\s]+$', email):
+            errors.append("A valid email address is required.")
+        if not dob_str:
+            errors.append("Date of birth is required.")
+        else:
+            try:
+                from datetime import date as _date
+                dob_parsed = datetime.strptime(dob_str, "%Y-%m-%d").date()
+                if dob_parsed >= _date.today():
+                    errors.append("Date of birth must be in the past.")
+            except ValueError:
+                errors.append("Invalid date of birth format.")
+        if not gender:
+            errors.append("Gender is required.")
+        if not mobile or not re.match(r'^\+?[0-9]{10,15}$', mobile):
+            errors.append("A valid mobile number (10–15 digits) is required.")
+        if not address:
+            errors.append("Residential address is required.")
+        if not state:
+            errors.append("State is required.")
+        if not district:
+            errors.append("District is required.")
+        if not city:
+            errors.append("City is required.")
+        if not pincode or not re.match(r'^[0-9]{6}$', pincode):
+            errors.append("PIN Code must be exactly 6 digits.")
+        if not blood_group:
+            errors.append("Blood group is required.")
+        if not ec_name:
+            errors.append("Emergency contact name is required.")
+        if not ec_relationship:
+            errors.append("Emergency contact relationship is required.")
+        if not ec_number or not re.match(r'^\+?[0-9]{10,15}$', ec_number):
+            errors.append("A valid emergency contact number (10–15 digits) is required.")
+        if not password:
+            errors.append("Password is required.")
+        elif len(password) < 8:
+            errors.append("Password must be at least 8 characters.")
+        elif not re.search(r'[A-Z]', password):
+            errors.append("Password must contain at least one uppercase letter.")
+        elif not re.search(r'[0-9]', password):
+            errors.append("Password must contain at least one number.")
         if password != confirm:
-            flash("Passwords do not match.", "danger")
-            return redirect(url_for("signup"))
-
-        if len(password) < 6:
-            flash("Password must be at least 6 characters.", "danger")
-            return redirect(url_for("signup"))
-
+            errors.append("Passwords do not match.")
         if not captcha_expected or captcha_answer != str(captcha_expected):
-            flash("Incorrect CAPTCHA answer. Please try again.", "danger")
+            errors.append("Incorrect CAPTCHA answer. Please try again.")
+
+        if errors:
+            for err in errors:
+                flash(err, "danger")
             return redirect(url_for("signup"))
 
-        # ---------------- HASH PASSWORD ----------------
+        # ── Hash password ────────────────────────────────────────────────────
         password_hash = generate_password_hash(password)
 
-        # ---------------- DATABASE INSERT ----------------
+        # ── Database insert ──────────────────────────────────────────────────
         conn = get_db()
-        cur = conn.cursor()
-
+        cur  = conn.cursor()
         try:
             cur.execute(
-                "INSERT INTO users (username, email, password_hash) VALUES (%s, %s, %s)",
-                (username, email, password_hash)
+                """INSERT INTO users (
+                       username, full_name, email, password_hash,
+                       dob, gender, mobile, address, state, district, city, pincode,
+                       blood_group,
+                       emergency_contact_name, emergency_contact_relationship, emergency_contact_number
+                   ) VALUES (%s,%s,%s,%s, %s,%s,%s,%s,%s,%s,%s,%s, %s, %s,%s,%s)
+                   RETURNING id""",
+                (username, full_name, email, password_hash,
+                 dob_str, gender, mobile, address, state, district, city, pincode,
+                 blood_group,
+                 ec_name, ec_relationship, ec_number)
+            )
+            new_id = cur.fetchone()[0]
+            cur.execute(
+                "UPDATE users SET reg_number = %s WHERE id = %s",
+                (f"MED{new_id:06d}", new_id)
             )
             conn.commit()
-
             flash("Account created successfully! Please sign in.", "success")
             return redirect(url_for("signin"))
 
         except Exception as e:
             conn.rollback()
-            print("❌ SIGNUP ERROR:", repr(e))   # IMPORTANT DEBUG LINE
-
-            flash("Username or email already exists or database error.", "danger")
+            app.logger.error("SIGNUP ERROR: %s", repr(e))
+            flash("Username or email already exists. Please try again.", "danger")
             return redirect(url_for("signup"))
 
         finally:
             cur.close()
             conn.close()
 
-    # ---------------- GET REQUEST (CAPTCHA) ----------------
+    # ── GET — generate captcha ────────────────────────────────────────────────
     a, b = random.randint(1, 9), random.randint(1, 9)
-    session["captcha_answer"] = a + b
+    session["captcha_answer"]  = a + b
     session["captcha_question"] = f"{a} + {b}"
-
-    return render_template("signup.html", captcha=session["captcha_question"])
+    from datetime import date as _date
+    return render_template("signup.html",
+                           captcha=session["captcha_question"],
+                           now_date=_date.today().isoformat())
 
 @app.route("/signin", methods=["GET", "POST"])
 def signin():
@@ -827,6 +1320,27 @@ def dashboard():
         history_count = 0
         recent = []
 
+    # Count appointments for this patient
+    try:
+        appointment_count = admin_db.session.query(Appointment).filter_by(
+            patient_id=session["user_id"]
+        ).count()
+    except Exception:
+        appointment_count = 0
+
+    # Check if profile is complete (show banner if not)
+    profile_complete = True
+    try:
+        pu_conn = get_db()
+        pu_cur  = pu_conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+        pu_cur.execute("SELECT * FROM users WHERE id = %s", (session["user_id"],))
+        pu_row = pu_cur.fetchone()
+        pu_cur.close()
+        pu_conn.close()
+        profile_complete = _is_profile_complete(pu_row)
+    except Exception:
+        pass
+
     # ✅ IMPORTANT: THIS MUST ALWAYS RUN
     return render_template(
         "dashboard.html",
@@ -834,7 +1348,9 @@ def dashboard():
         history_count=history_count,
         recent=recent,
         tips_count=len(HEALTH_TIPS),
-        yoga_count=len(YOGA_POSES)
+        yoga_count=len(YOGA_POSES),
+        appointment_count=appointment_count,
+        profile_complete=profile_complete,
     )
 
 @app.route("/health-tips")
@@ -2823,6 +3339,8 @@ def admin_delete_user(user_id):
     try:
         conn = get_db()
         cur = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+
+        # Verify the user exists
         cur.execute("SELECT username FROM users WHERE id = %s", (user_id,))
         row = cur.fetchone()
         if not row:
@@ -2830,13 +3348,45 @@ def admin_delete_user(user_id):
             cur.close(); conn.close()
             return redirect(url_for("admin_users"))
         username = row["username"]
+
+        app.logger.info("[DELETE USER] Deleting user_id=%s username=%s", user_id, username)
+
+        # ── Step 1: remove SQLAlchemy-managed records ─────────────────────────
+        # Notifications sent to this patient
+        notif_count = admin_db.session.query(Notification).filter_by(
+            recipient_type="patient", recipient_id=user_id
+        ).delete(synchronize_session=False)
+        app.logger.info("[DELETE USER] Removed %s patient notifications", notif_count)
+
+        # Appointments booked by this patient
+        appt_count = admin_db.session.query(Appointment).filter_by(
+            patient_id=user_id
+        ).delete(synchronize_session=False)
+        app.logger.info("[DELETE USER] Removed %s appointments", appt_count)
+
+        admin_db.session.commit()
+
+        # ── Step 2: remove raw-SQL-managed records ────────────────────────────
+        # history has ON DELETE CASCADE, but delete explicitly for clarity
+        cur.execute("DELETE FROM history WHERE user_id = %s", (user_id,))
+
+        # Finally delete the user record
         cur.execute("DELETE FROM users WHERE id = %s", (user_id,))
         conn.commit()
         cur.close()
         conn.close()
-        flash(f"User '{username}' has been deleted.", "success")
-    except Exception:
-        flash("Failed to delete user.", "error")
+
+        app.logger.info("[DELETE USER] SUCCESS user_id=%s", user_id)
+        flash(f"User '{username}' and all related records have been deleted.", "success")
+
+    except Exception as e:
+        try:
+            admin_db.session.rollback()
+        except Exception:
+            pass
+        app.logger.error("[DELETE USER] Failed for user_id=%s: %s", user_id, e, exc_info=True)
+        flash(f"Failed to delete user: {e}", "error")
+
     return redirect(url_for("admin_users"))
 
 
@@ -2945,6 +3495,1582 @@ def admin_export_searches():
     out.seek(0)
     return Response(out.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": "attachment; filename=search_history.csv"})
+
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# DOCTOR MANAGEMENT SYSTEM
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def allowed_file(filename):
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in app.config["ALLOWED_EXTENSIONS"]
+
+
+def allowed_doc_file(filename):
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in app.config["ALLOWED_DOC_EXTENSIONS"]
+
+
+def add_notification(recipient_type, recipient_id, message, appointment_id=None, notif_type=None):
+    """Helper to create a notification."""
+    n = Notification(
+        recipient_type=recipient_type,
+        recipient_id=recipient_id,
+        message=message,
+        appointment_id=appointment_id,
+        notif_type=notif_type,
+    )
+    admin_db.session.add(n)
+
+
+def check_appointment_expiry():
+    """Cancel appointments not paid within 3 hours of acceptance."""
+    try:
+        now = datetime.utcnow()
+        expiry_cutoff = now - timedelta(hours=3)
+        expired = admin_db.session.query(Appointment).filter(
+            Appointment.status == "Accepted",
+            Appointment.payment_status == "Pending",
+            Appointment.accepted_at != None,
+            Appointment.accepted_at <= expiry_cutoff
+        ).all()
+        for appt in expired:
+            appt.status = "Payment Expired"
+            appt.payment_status = "Expired"
+            appt.cancelled_by = "system"
+            appt.cancelled_at = now
+            appt.cancellation_reason = "Advance payment not completed within 3 hours."
+            add_notification(
+                "patient", appt.patient_id,
+                f"Your appointment with Dr. {appt.doctor.full_name} on "
+                f"{appt.appointment_date.strftime('%d %b %Y')} at {appt.appointment_time} "
+                f"has been cancelled due to non-payment within 3 hours.",
+                appointment_id=appt.id, notif_type="cancelled"
+            )
+            add_notification(
+                "doctor", appt.doctor_id,
+                f"Appointment with {appt.patient_name} on "
+                f"{appt.appointment_date.strftime('%d %b %Y')} at {appt.appointment_time} "
+                f"has been cancelled (payment timeout).",
+                appointment_id=appt.id, notif_type="cancelled"
+            )
+        if expired:
+            admin_db.session.commit()
+    except Exception as e:
+        print(f"Expiry check error: {e}")
+
+
+def doctor_login_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if "doctor_id" not in session:
+            flash("Please log in as a doctor to access this page.", "warning")
+            return redirect(url_for("doctor_login"))
+        return f(*args, **kwargs)
+    return decorated
+
+
+# ── Doctor Signup ──────────────────────────────────────────────────────────────
+
+@app.route("/doctor/signup", methods=["GET", "POST"])
+def doctor_signup():
+    if request.method == "POST":
+        full_name = request.form.get("full_name", "").strip()
+        registration_number = request.form.get("registration_number", "").strip()
+        qualification = ", ".join(request.form.getlist("qualification_multi")) or request.form.get("qualification", "").strip()
+        specialization = ", ".join(request.form.getlist("specialization_multi")) or request.form.get("specialization", "").strip()
+        hospital_name = request.form.get("hospital_name", "").strip()
+        state = request.form.get("state", "").strip()
+        district = request.form.get("district", "").strip()
+        city = request.form.get("city", "").strip()
+        address = request.form.get("address", "").strip()
+        phone = request.form.get("phone", "").strip()
+        email = request.form.get("email", "").strip()
+        experience_years = request.form.get("experience_years", "0").strip()
+        consultation_fee = request.form.get("consultation_fee", "0").strip()
+        available_days = request.form.get("available_days", "").strip()
+        avail_from = request.form.get("available_from", "").strip()
+        avail_to = request.form.get("available_to", "").strip()
+        available_time = f"{avail_from}-{avail_to}" if avail_from and avail_to else request.form.get("available_time", "").strip()
+        password = request.form.get("password", "")
+        confirm_password = request.form.get("confirm_password", "")
+        dob_str = request.form.get("dob", "").strip()
+        upi_id = request.form.get("upi_id", "").strip()
+        bank_account_holder = request.form.get("bank_account_holder", "").strip()
+
+        # Validation
+        required = [full_name, registration_number, qualification, specialization,
+                    hospital_name, state, district, city, address, phone, email, password]
+        if not all(required):
+            flash("All required fields must be filled.", "danger")
+            return redirect(url_for("doctor_signup"))
+
+        if password != confirm_password:
+            flash("Passwords do not match.", "danger")
+            return redirect(url_for("doctor_signup"))
+
+        if len(password) < 6:
+            flash("Password must be at least 6 characters.", "danger")
+            return redirect(url_for("doctor_signup"))
+
+        # Check duplicate
+        existing = admin_db.session.query(Doctor).filter(
+            (Doctor.email == email) | (Doctor.registration_number == registration_number)
+        ).first()
+        if existing:
+            flash("A doctor with this email or registration number already exists.", "danger")
+            return redirect(url_for("doctor_signup"))
+
+        # Handle profile photo
+        profile_photo_path = None
+        if "profile_photo" in request.files:
+            file = request.files["profile_photo"]
+            if file and file.filename and allowed_file(file.filename):
+                fname = secure_filename(f"{registration_number}_{file.filename}")
+                save_path = os.path.join(app.config["UPLOAD_FOLDER"], fname)
+                file.save(save_path)
+                profile_photo_path = f"uploads/doctors/{fname}"
+
+        # Parse DOB
+        dob = None
+        if dob_str:
+            try:
+                dob = datetime.strptime(dob_str, "%Y-%m-%d").date()
+            except ValueError:
+                pass
+
+        # Hash password
+        pw_hash = _bcrypt.hashpw(password.encode(), _bcrypt.gensalt()).decode()
+
+        doctor = Doctor(
+            full_name=full_name,
+            registration_number=registration_number,
+            qualification=qualification,
+            specialization=specialization,
+            hospital_name=hospital_name,
+            state=state,
+            district=district,
+            city=city,
+            address=address,
+            phone=phone,
+            email=email,
+            experience_years=int(experience_years) if experience_years.isdigit() else 0,
+            consultation_fee=float(consultation_fee) if consultation_fee else 0,
+            available_days=available_days,
+            available_time=available_time,
+            profile_photo=profile_photo_path,
+            password_hash=pw_hash,
+            status="pending",
+            dob=dob,
+            upi_id=upi_id or None,
+            bank_account_holder=bank_account_holder or None,
+        )
+        admin_db.session.add(doctor)
+        admin_db.session.flush()  # get doctor.id before saving docs
+
+        # Handle document uploads
+        doc_fields = [
+            ("govt_id", "Government Photo ID"),
+            ("medical_cert", "Medical Council Registration Certificate"),
+            ("degree_cert", "Medical Degree Certificate"),
+            ("hospital_id", "Hospital ID / Employment Letter"),
+        ]
+        for field_name, field_label in doc_fields:
+            if field_name in request.files:
+                f = request.files[field_name]
+                if f and f.filename and allowed_doc_file(f.filename):
+                    safe_name = secure_filename(f"{registration_number}_{field_name}_{f.filename}")
+                    save_path = os.path.join(app.config["DOCS_FOLDER"], safe_name)
+                    f.save(save_path)
+                    doc = DoctorDocument(
+                        doctor_id=doctor.id,
+                        doc_type=field_name,
+                        doc_label=field_label,
+                        filename=safe_name,
+                        file_path=f"uploads/doctor_docs/{safe_name}",
+                    )
+                    admin_db.session.add(doc)
+
+        # Generate auto slots from availability
+        generate_auto_slots(doctor)
+        admin_db.session.commit()
+
+        flash("Registration submitted! Your account is pending admin approval.", "success")
+        return redirect(url_for("doctor_login"))
+
+    return render_template("doctor_signup.html")
+
+
+# ── Doctor Login ───────────────────────────────────────────────────────────────
+
+@app.route("/doctor/login", methods=["GET", "POST"])
+def doctor_login():
+    if request.method == "POST":
+        email = request.form.get("email", "").strip()
+        password = request.form.get("password", "")
+
+        if not email or not password:
+            flash("Email and password are required.", "danger")
+            return redirect(url_for("doctor_login"))
+
+        doctor = admin_db.session.query(Doctor).filter_by(email=email).first()
+
+        if not doctor:
+            flash("No account found with that email.", "danger")
+            return redirect(url_for("doctor_login"))
+
+        if not doctor.check_password(password):
+            flash("Invalid password.", "danger")
+            return redirect(url_for("doctor_login"))
+
+        if doctor.status == "pending":
+            flash("Your account is pending admin approval. Please check back later.", "warning")
+            return redirect(url_for("doctor_login"))
+
+        if doctor.status == "rejected":
+            flash("Your registration has been rejected. Please contact support.", "danger")
+            return redirect(url_for("doctor_login"))
+
+        # Approved — log in
+        session["doctor_id"] = doctor.id
+        session["doctor_name"] = doctor.full_name
+        session["doctor_email"] = doctor.email
+        flash(f"Welcome, Dr. {doctor.full_name}!", "success")
+        return redirect(url_for("doctor_dashboard"))
+
+    return render_template("doctor_login.html")
+
+
+# ── Doctor Logout ──────────────────────────────────────────────────────────────
+
+@app.route("/doctor/logout")
+def doctor_logout():
+    session.pop("doctor_id", None)
+    session.pop("doctor_name", None)
+    session.pop("doctor_email", None)
+    flash("You have been logged out.", "info")
+    return redirect(url_for("doctor_login"))
+
+
+# ── Doctor Dashboard ───────────────────────────────────────────────────────────
+
+@app.route("/doctor/dashboard")
+@doctor_login_required
+def doctor_dashboard():
+    check_appointment_expiry()
+    doctor = admin_db.session.get(Doctor, session["doctor_id"])
+    if not doctor:
+        session.pop("doctor_id", None)
+        return redirect(url_for("doctor_login"))
+
+    today = datetime.utcnow().date()
+    all_appts = doctor.appointments
+
+    today_appts = sorted(
+        [a for a in all_appts if a.appointment_date == today],
+        key=lambda x: x.appointment_time
+    )
+    upcoming_appts = sorted(
+        [a for a in all_appts if a.appointment_date > today],
+        key=lambda x: x.appointment_date
+    )
+    previous_appts = sorted(
+        [a for a in all_appts if a.appointment_date < today],
+        key=lambda x: x.appointment_date, reverse=True
+    )
+    total_patients = len(set(a.patient_id for a in all_appts))
+
+    unread_notif_count = admin_db.session.query(Notification).filter_by(
+        recipient_type="doctor", recipient_id=doctor.id, is_read=False
+    ).count()
+
+    return render_template(
+        "doctor_dashboard.html",
+        doctor=doctor,
+        today_appts=today_appts,
+        upcoming_appts=upcoming_appts,
+        previous_appts=previous_appts,
+        total_patients=total_patients,
+        today=today,
+        unread_notif_count=unread_notif_count,
+    )
+
+
+# ── Doctor Edit Profile ────────────────────────────────────────────────────────
+
+@app.route("/doctor/profile/edit", methods=["GET", "POST"])
+@doctor_login_required
+def doctor_edit_profile():
+    doctor = admin_db.session.get(Doctor, session["doctor_id"])
+    if not doctor:
+        return redirect(url_for("doctor_login"))
+
+    if request.method == "POST":
+        doctor.full_name = request.form.get("full_name", doctor.full_name).strip()
+        new_qual = ", ".join(request.form.getlist("qualification_multi"))
+        if new_qual:
+            doctor.qualification = new_qual
+        else:
+            q = request.form.get("qualification", "").strip()
+            if q:
+                doctor.qualification = q
+        new_spec = ", ".join(request.form.getlist("specialization_multi"))
+        if new_spec:
+            doctor.specialization = new_spec
+        else:
+            s = request.form.get("specialization", "").strip()
+            if s:
+                doctor.specialization = s
+        doctor.hospital_name = request.form.get("hospital_name", doctor.hospital_name).strip()
+        doctor.state = request.form.get("state", doctor.state).strip()
+        doctor.district = request.form.get("district", doctor.district).strip()
+        doctor.city = request.form.get("city", doctor.city).strip()
+        doctor.address = request.form.get("address", doctor.address).strip()
+        doctor.phone = request.form.get("phone", doctor.phone).strip()
+        exp = request.form.get("experience_years", "").strip()
+        doctor.experience_years = int(exp) if exp.isdigit() else doctor.experience_years
+        fee = request.form.get("consultation_fee", "").strip()
+        try:
+            doctor.consultation_fee = float(fee) if fee else doctor.consultation_fee
+        except ValueError:
+            pass
+        new_days = request.form.get("available_days", "").strip()
+        if new_days:
+            doctor.available_days = new_days
+        avail_from = request.form.get("available_from", "").strip()
+        avail_to = request.form.get("available_to", "").strip()
+        if avail_from and avail_to:
+            doctor.available_time = f"{avail_from}-{avail_to}"
+        else:
+            avail_time = request.form.get("available_time", "").strip()
+            if avail_time:
+                doctor.available_time = avail_time
+        # Regenerate auto slots if availability changed
+        generate_auto_slots(doctor)
+
+        # Profile photo update
+        if "profile_photo" in request.files:
+            file = request.files["profile_photo"]
+            if file and file.filename and allowed_file(file.filename):
+                fname = secure_filename(f"{doctor.registration_number}_{file.filename}")
+                save_path = os.path.join(app.config["UPLOAD_FOLDER"], fname)
+                file.save(save_path)
+                doctor.profile_photo = f"uploads/doctors/{fname}"
+
+        # Password change
+        new_pw = request.form.get("new_password", "").strip()
+        if new_pw:
+            if len(new_pw) < 6:
+                flash("New password must be at least 6 characters.", "danger")
+                return redirect(url_for("doctor_edit_profile"))
+            doctor.password_hash = _bcrypt.hashpw(new_pw.encode(), _bcrypt.gensalt()).decode()
+
+        admin_db.session.commit()
+        session["doctor_name"] = doctor.full_name
+        flash("Profile updated successfully.", "success")
+        return redirect(url_for("doctor_dashboard"))
+
+    return render_template("doctor_edit_profile.html", doctor=doctor)
+
+
+# ── Doctor Update Appointment Status ──────────────────────────────────────────
+
+@app.route("/doctor/appointment/<int:appt_id>/status", methods=["POST"])
+@doctor_login_required
+def doctor_update_appointment_status(appt_id):
+    appt = admin_db.session.get(Appointment, appt_id)
+    if not appt or appt.doctor_id != session["doctor_id"]:
+        flash("Appointment not found.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    status = request.form.get("status", "").strip()
+    allowed = ("Pending", "Accepted", "Rejected", "Completed", "Cancelled",
+               "Cancelled by Doctor")
+    if status in allowed:
+        old_status = appt.status
+
+        if status == "Accepted" and old_status != "Accepted":
+            appt.status = status
+            appt.accepted_at = datetime.utcnow()
+            appt.payment_status = "Pending"
+            add_notification(
+                "patient", appt.patient_id,
+                f"Your appointment with Dr. {appt.doctor.full_name} on "
+                f"{appt.appointment_date.strftime('%d %b %Y')} at {appt.appointment_time} "
+                f"has been accepted. Please complete 50% advance payment within 3 hours.",
+                appointment_id=appt.id, notif_type="accepted"
+            )
+            add_notification(
+                "doctor", appt.doctor_id,
+                f"You accepted the appointment with {appt.patient_name} on "
+                f"{appt.appointment_date.strftime('%d %b %Y')} at {appt.appointment_time}.",
+                appointment_id=appt.id, notif_type="accepted"
+            )
+        elif status == "Rejected":
+            appt.status = status
+            add_notification(
+                "patient", appt.patient_id,
+                f"Your appointment request with Dr. {appt.doctor.full_name} on "
+                f"{appt.appointment_date.strftime('%d %b %Y')} has been rejected.",
+                appointment_id=appt.id, notif_type="rejected"
+            )
+        elif status == "Completed":
+            appt.status = status
+            add_notification(
+                "patient", appt.patient_id,
+                f"Your appointment with Dr. {appt.doctor.full_name} on "
+                f"{appt.appointment_date.strftime('%d %b %Y')} has been marked as completed.",
+                appointment_id=appt.id, notif_type="completed"
+            )
+        elif status == "Cancelled by Doctor":
+            appt.status = "Cancelled by Doctor"
+            appt.cancelled_by = "doctor"
+            appt.cancelled_at = datetime.utcnow()
+            appt.cancellation_reason = request.form.get("cancellation_reason", "").strip() or "Cancelled by doctor."
+            # If advance already paid → mark payment as Refund Pending (demo)
+            if appt.payment_completed:
+                appt.payment_status = "Refund Pending"
+                add_notification(
+                    "patient", appt.patient_id,
+                    f"Your appointment with Dr. {appt.doctor.full_name} on "
+                    f"{appt.appointment_date.strftime('%d %b %Y')} at {appt.appointment_time} "
+                    f"has been cancelled by the doctor. Your advance payment refund is pending (Demo Mode).",
+                    appointment_id=appt.id, notif_type="cancelled"
+                )
+            else:
+                add_notification(
+                    "patient", appt.patient_id,
+                    f"Your appointment with Dr. {appt.doctor.full_name} on "
+                    f"{appt.appointment_date.strftime('%d %b %Y')} at {appt.appointment_time} "
+                    f"has been cancelled by the doctor.",
+                    appointment_id=appt.id, notif_type="cancelled"
+                )
+        else:
+            appt.status = status
+
+        admin_db.session.commit()
+        flash(f"Appointment status updated to {status}.", "success")
+    return redirect(url_for("doctor_dashboard"))
+
+
+# ── Doctor Update Meeting Link ─────────────────────────────────────────────────
+
+@app.route("/doctor/appointment/<int:appt_id>/meeting-link", methods=["POST"])
+@doctor_login_required
+def doctor_update_meeting_link(appt_id):
+    appt = admin_db.session.get(Appointment, appt_id)
+    if not appt or appt.doctor_id != session["doctor_id"]:
+        flash("Appointment not found.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    link = request.form.get("meeting_link", "").strip()
+    appt.meeting_link = link
+    admin_db.session.commit()
+    flash("Meeting link updated.", "success")
+    return redirect(url_for("doctor_dashboard"))
+
+
+# ── Patient: Find Doctors ──────────────────────────────────────────────────────
+
+@app.route("/find-doctors")
+@login_required
+def find_doctors():
+    state = request.args.get("state", "").strip()
+    district = request.args.get("district", "").strip()
+    city = request.args.get("city", "").strip()
+    hospital = request.args.get("hospital", "").strip()
+    specialization = request.args.get("specialization", "").strip()
+
+    query = admin_db.session.query(Doctor).filter_by(status="approved")
+
+    if state:
+        query = query.filter(Doctor.state.ilike(f"%{state}%"))
+    if district:
+        query = query.filter(Doctor.district.ilike(f"%{district}%"))
+    if city:
+        query = query.filter(Doctor.city.ilike(f"%{city}%"))
+    if hospital:
+        query = query.filter(Doctor.hospital_name.ilike(f"%{hospital}%"))
+    if specialization:
+        query = query.filter(Doctor.specialization.ilike(f"%{specialization}%"))
+
+    doctors = query.order_by(Doctor.full_name).all()
+
+    # Distinct values for filter dropdowns
+    all_approved = admin_db.session.query(Doctor).filter_by(status="approved").all()
+    states = sorted(set(d.state for d in all_approved if d.state))
+    specializations = sorted(set(d.specialization for d in all_approved if d.specialization))
+
+    return render_template(
+        "find_doctors.html",
+        doctors=doctors,
+        states=states,
+        specializations=specializations,
+        filters=dict(state=state, district=district, city=city, hospital=hospital, specialization=specialization),
+    )
+
+
+# ── Patient: Doctor Detail ─────────────────────────────────────────────────────
+
+@app.route("/doctors/<int:doctor_id>")
+@login_required
+def doctor_detail(doctor_id):
+    doctor = admin_db.session.get(Doctor, doctor_id)
+    if not doctor or doctor.status != "approved":
+        flash("Doctor not found.", "danger")
+        return redirect(url_for("find_doctors"))
+    return render_template("doctor_detail.html", doctor=doctor)
+
+
+# ── Patient: Book Appointment ──────────────────────────────────────────────────
+
+@app.route("/doctors/<int:doctor_id>/book", methods=["GET", "POST"])
+@login_required
+def book_appointment(doctor_id):
+    doctor = admin_db.session.get(Doctor, doctor_id)
+    if not doctor or doctor.status != "approved":
+        flash("Doctor not found.", "danger")
+        return redirect(url_for("find_doctors"))
+
+    if request.method == "POST":
+        appt_date_str = request.form.get("appointment_date", "").strip()
+        appt_time = request.form.get("appointment_time", "").strip()
+        consultation_type = request.form.get("consultation_type", "In-Person").strip()
+        notes = request.form.get("notes", "").strip()
+        reason_for_visit = request.form.get("reason_for_visit", "").strip()
+
+        if not appt_date_str or not appt_time:
+            flash("Appointment date and time are required.", "danger")
+            return redirect(url_for("book_appointment", doctor_id=doctor_id))
+
+        try:
+            appt_date = datetime.strptime(appt_date_str, "%Y-%m-%d").date()
+        except ValueError:
+            flash("Invalid date format.", "danger")
+            return redirect(url_for("book_appointment", doctor_id=doctor_id))
+
+        if appt_date < datetime.utcnow().date():
+            flash("Appointment date cannot be in the past.", "danger")
+            return redirect(url_for("book_appointment", doctor_id=doctor_id))
+
+        # ── Slot validation ───────────────────────────────────────────────────
+        patient_username = session.get("username")
+        available_slots = get_slots_for_date(doctor_id, appt_date, patient_username)
+
+        if available_slots:
+            # Check the chosen time exists and is not booked/disabled
+            slot_match = next((s for s in available_slots if s["time"] == appt_time), None)
+            if not slot_match:
+                flash("This appointment slot is not available.", "danger")
+                return render_template("book_appointment.html", doctor=doctor,
+                    booked_slots=[s["time"] for s in available_slots if s["state"]=="booked"],
+                    slots=available_slots, selected_date=appt_date_str)
+            if slot_match["state"] in ("booked", "disabled"):
+                flash("This appointment slot is not available.", "danger")
+                return render_template("book_appointment.html", doctor=doctor,
+                    booked_slots=[s["time"] for s in available_slots if s["state"]=="booked"],
+                    slots=available_slots, selected_date=appt_date_str)
+            if slot_match["is_private"] and slot_match["assigned_username"] != patient_username:
+                flash("This appointment slot is not available.", "danger")
+                return render_template("book_appointment.html", doctor=doctor,
+                    booked_slots=[], slots=available_slots, selected_date=appt_date_str)
+
+        # ── Double-booking prevention ─────────────────────────────────────────
+        conflict = admin_db.session.query(Appointment).filter_by(
+            doctor_id=doctor_id,
+            appointment_date=appt_date,
+            appointment_time=appt_time,
+        ).filter(
+            Appointment.status.notin_(["Rejected", "Cancelled"])
+        ).first()
+        if conflict:
+            flash(f"The time slot {appt_time} on {appt_date.strftime('%d %b %Y')} is already booked. Please choose another slot.", "danger")
+            slots = get_slots_for_date(doctor_id, appt_date, patient_username)
+            booked_slots = [s["time"] for s in slots if s["state"] == "booked"]
+            return render_template("book_appointment.html", doctor=doctor,
+                booked_slots=booked_slots, slots=slots, selected_date=appt_date_str)
+
+        # ── Log booking attempt ───────────────────────────────────────────────
+        app.logger.info(
+            "[BOOKING] patient_id=%s doctor_id=%s date=%s time=%s",
+            session.get("user_id"), doctor_id, appt_date_str, appt_time,
+        )
+
+        try:
+            appt = Appointment(
+                patient_id=session["user_id"],
+                patient_name=session["username"],
+                patient_email=session.get("email", ""),
+                doctor_id=doctor_id,
+                appointment_date=appt_date,
+                appointment_time=appt_time,
+                consultation_type=consultation_type,
+                notes=notes,
+                reason_for_visit=reason_for_visit or None,
+                status="Pending",
+                payment_status="Pending",
+                payment_completed=False,
+            )
+            admin_db.session.add(appt)
+            admin_db.session.flush()   # get appt.id for notifications
+
+            # Notify patient
+            add_notification(
+                "patient", session["user_id"],
+                f"Your appointment with Dr. {doctor.full_name} on "
+                f"{appt_date.strftime('%d %b %Y')} at {appt_time} has been submitted. "
+                f"Pending doctor approval.",
+                appointment_id=appt.id, notif_type="submitted"
+            )
+            # Notify doctor
+            add_notification(
+                "doctor", doctor_id,
+                f"New appointment request from {session['username']} for "
+                f"{appt_date.strftime('%d %b %Y')} at {appt_time}.",
+                appointment_id=appt.id, notif_type="new_appointment"
+            )
+            admin_db.session.commit()
+            app.logger.info("[BOOKING] SUCCESS appointment_id=%s", appt.id)
+
+        except Exception as db_err:
+            admin_db.session.rollback()
+            app.logger.error("[BOOKING] DB error for patient=%s doctor=%s: %s",
+                             session.get("user_id"), doctor_id, db_err, exc_info=True)
+            flash("Failed to book the appointment due to a server error. Please try again.", "danger")
+            slots = get_slots_for_date(doctor_id, appt_date, patient_username)
+            return render_template("book_appointment.html", doctor=doctor,
+                booked_slots=[s["time"] for s in slots if s["state"] == "booked"],
+                slots=slots, selected_date=appt_date_str)
+
+        return render_template(
+            "booking_success.html",
+            doctor=doctor,
+            appt_date=appt_date,
+            appt_time=appt_time,
+            consultation_type=consultation_type,
+        )
+
+    # Pass initial slots for today's date if doctor has slots configured
+    initial_slots = []
+    return render_template("book_appointment.html", doctor=doctor, booked_slots=[], slots=initial_slots, selected_date="")
+
+
+# ── Patient: My Appointments ───────────────────────────────────────────────────
+
+@app.route("/my-appointments")
+@login_required
+def my_appointments():
+    check_appointment_expiry()
+    appointments = (
+        admin_db.session.query(Appointment)
+        .filter_by(patient_id=session["user_id"])
+        .order_by(Appointment.appointment_date.desc())
+        .all()
+    )
+    unread_count = admin_db.session.query(Notification).filter_by(
+        recipient_type="patient", recipient_id=session["user_id"], is_read=False
+    ).count()
+    return render_template("my_appointments.html", appointments=appointments, unread_count=unread_count)
+
+
+# ── Patient: Cancel Appointment ────────────────────────────────────────────────
+
+@app.route("/appointment/<int:appt_id>/cancel", methods=["POST"])
+@login_required
+def patient_cancel_appointment(appt_id):
+    appt = admin_db.session.get(Appointment, appt_id)
+    if not appt or appt.patient_id != session["user_id"]:
+        flash("Appointment not found.", "danger")
+        return redirect(url_for("my_appointments"))
+
+    # Security: block cancellation if advance payment already completed
+    if appt.payment_completed or appt.payment_status == "Completed":
+        flash(
+            "This appointment cannot be cancelled because the advance payment has already been "
+            "completed. Please contact the doctor or administrator if you need assistance.",
+            "danger"
+        )
+        return redirect(url_for("my_appointments"))
+
+    # Also block if already in a terminal state
+    terminal = {"Cancelled by Patient", "Cancelled by Doctor", "Cancelled by Admin",
+                "Payment Expired", "Completed", "Rejected"}
+    if appt.status in terminal:
+        flash("This appointment cannot be cancelled.", "warning")
+        return redirect(url_for("my_appointments"))
+
+    appt.status = "Cancelled by Patient"
+    appt.cancelled_by = "patient"
+    appt.cancelled_at = datetime.utcnow()
+    appt.cancellation_reason = request.form.get("cancellation_reason", "").strip() or "Cancelled by patient."
+
+    # Notify doctor
+    add_notification(
+        "doctor", appt.doctor_id,
+        f"Appointment with {appt.patient_name} on "
+        f"{appt.appointment_date.strftime('%d %b %Y')} at {appt.appointment_time} "
+        f"has been cancelled by the patient.",
+        appointment_id=appt.id, notif_type="cancelled"
+    )
+    # Notify patient (confirmation)
+    add_notification(
+        "patient", appt.patient_id,
+        f"You have cancelled your appointment with Dr. {appt.doctor.full_name} on "
+        f"{appt.appointment_date.strftime('%d %b %Y')} at {appt.appointment_time}.",
+        appointment_id=appt.id, notif_type="cancelled"
+    )
+    admin_db.session.commit()
+    flash("Your appointment has been cancelled successfully.", "success")
+    return redirect(url_for("my_appointments"))
+
+
+# ── Admin: Cancel Appointment ──────────────────────────────────────────────────
+
+@app.route("/admin/appointment/<int:appt_id>/cancel", methods=["POST"])
+@admin_panel_login_required
+def admin_cancel_appointment(appt_id):
+    appt = admin_db.session.get(Appointment, appt_id)
+    if not appt:
+        flash("Appointment not found.", "danger")
+        return redirect(request.referrer or url_for("admin_doctors"))
+
+    terminal = {"Cancelled by Patient", "Cancelled by Doctor", "Cancelled by Admin",
+                "Payment Expired", "Completed", "Rejected"}
+    if appt.status in terminal:
+        flash("Appointment is already in a terminal state.", "warning")
+        return redirect(request.referrer or url_for("admin_doctors"))
+
+    reason = request.form.get("cancellation_reason", "").strip() or "Cancelled by administrator."
+    appt.status = "Cancelled by Admin"
+    appt.cancelled_by = "admin"
+    appt.cancelled_at = datetime.utcnow()
+    appt.cancellation_reason = reason
+
+    # Notify patient
+    add_notification(
+        "patient", appt.patient_id,
+        f"Your appointment with Dr. {appt.doctor.full_name} on "
+        f"{appt.appointment_date.strftime('%d %b %Y')} at {appt.appointment_time} "
+        f"has been cancelled by the administrator. Reason: {reason}",
+        appointment_id=appt.id, notif_type="cancelled"
+    )
+    # Notify doctor
+    add_notification(
+        "doctor", appt.doctor_id,
+        f"The appointment with {appt.patient_name} on "
+        f"{appt.appointment_date.strftime('%d %b %Y')} at {appt.appointment_time} "
+        f"has been cancelled by the administrator.",
+        appointment_id=appt.id, notif_type="cancelled"
+    )
+    admin_db.session.commit()
+    flash("Appointment cancelled successfully.", "success")
+    return redirect(request.referrer or url_for("admin_doctors"))
+
+
+# ── Admin: Doctor Management ───────────────────────────────────────────────────
+
+@app.route("/admin/doctors")
+@admin_panel_login_required
+def admin_doctors():
+    search = request.args.get("search", "").strip()
+    specialization_filter = request.args.get("specialization", "").strip()
+    city_filter = request.args.get("city", "").strip()
+    state_filter = request.args.get("state", "").strip()
+    hospital_filter = request.args.get("hospital", "").strip()
+    status_filter = request.args.get("status", "").strip()
+
+    query = admin_db.session.query(Doctor)
+
+    if search:
+        query = query.filter(
+            (Doctor.full_name.ilike(f"%{search}%")) |
+            (Doctor.email.ilike(f"%{search}%")) |
+            (Doctor.registration_number.ilike(f"%{search}%"))
+        )
+    if specialization_filter:
+        query = query.filter(Doctor.specialization.ilike(f"%{specialization_filter}%"))
+    if city_filter:
+        query = query.filter(Doctor.city.ilike(f"%{city_filter}%"))
+    if state_filter:
+        query = query.filter(Doctor.state.ilike(f"%{state_filter}%"))
+    if hospital_filter:
+        query = query.filter(Doctor.hospital_name.ilike(f"%{hospital_filter}%"))
+    if status_filter:
+        query = query.filter(Doctor.status == status_filter)
+
+    doctors = query.order_by(Doctor.created_at.desc()).all()
+
+    all_doctors = admin_db.session.query(Doctor).all()
+    specializations = sorted(set(d.specialization for d in all_doctors if d.specialization))
+    cities = sorted(set(d.city for d in all_doctors if d.city))
+    states = sorted(set(d.state for d in all_doctors if d.state))
+
+    counts = {
+        "total": len(all_doctors),
+        "pending": sum(1 for d in all_doctors if d.status == "pending"),
+        "approved": sum(1 for d in all_doctors if d.status == "approved"),
+        "rejected": sum(1 for d in all_doctors if d.status == "rejected"),
+    }
+
+    return render_template(
+        "admin/doctors.html",
+        doctors=doctors,
+        specializations=specializations,
+        cities=cities,
+        states=states,
+        counts=counts,
+        filters=dict(
+            search=search, specialization=specialization_filter,
+            city=city_filter, state=state_filter,
+            hospital=hospital_filter, status=status_filter
+        ),
+    )
+
+
+@app.route("/admin/doctors/<int:doctor_id>/approve", methods=["POST"])
+@admin_panel_login_required
+def admin_approve_doctor(doctor_id):
+    doctor = admin_db.session.get(Doctor, doctor_id)
+    if doctor:
+        doctor.status = "approved"
+        admin_db.session.commit()
+        flash(f"Dr. {doctor.full_name} has been approved.", "success")
+    return redirect(url_for("admin_doctors"))
+
+
+@app.route("/admin/doctors/<int:doctor_id>/reject", methods=["POST"])
+@admin_panel_login_required
+def admin_reject_doctor(doctor_id):
+    doctor = admin_db.session.get(Doctor, doctor_id)
+    if doctor:
+        doctor.status = "rejected"
+        admin_db.session.commit()
+        flash(f"Dr. {doctor.full_name} has been rejected.", "warning")
+    return redirect(url_for("admin_doctors"))
+
+
+@app.route("/admin/doctors/<int:doctor_id>/delete", methods=["POST"])
+@admin_panel_login_required
+def admin_delete_doctor(doctor_id):
+    doctor = admin_db.session.get(Doctor, doctor_id)
+    if doctor:
+        admin_db.session.delete(doctor)
+        admin_db.session.commit()
+        flash("Doctor deleted successfully.", "success")
+    return redirect(url_for("admin_doctors"))
+
+
+@app.route("/admin/doctors/<int:doctor_id>/edit", methods=["GET", "POST"])
+@admin_panel_login_required
+def admin_edit_doctor(doctor_id):
+    doctor = admin_db.session.get(Doctor, doctor_id)
+    if not doctor:
+        flash("Doctor not found.", "danger")
+        return redirect(url_for("admin_doctors"))
+
+    if request.method == "POST":
+        doctor.full_name = request.form.get("full_name", doctor.full_name).strip()
+        doctor.qualification = request.form.get("qualification", doctor.qualification).strip()
+        doctor.specialization = request.form.get("specialization", doctor.specialization).strip()
+        doctor.hospital_name = request.form.get("hospital_name", doctor.hospital_name).strip()
+        doctor.state = request.form.get("state", doctor.state).strip()
+        doctor.district = request.form.get("district", doctor.district).strip()
+        doctor.city = request.form.get("city", doctor.city).strip()
+        doctor.address = request.form.get("address", doctor.address).strip()
+        doctor.phone = request.form.get("phone", doctor.phone).strip()
+        doctor.email = request.form.get("email", doctor.email).strip()
+        exp = request.form.get("experience_years", "").strip()
+        doctor.experience_years = int(exp) if exp.isdigit() else doctor.experience_years
+        fee = request.form.get("consultation_fee", "").strip()
+        try:
+            doctor.consultation_fee = float(fee) if fee else doctor.consultation_fee
+        except ValueError:
+            pass
+        doctor.available_days = request.form.get("available_days", doctor.available_days).strip()
+        doctor.available_time = request.form.get("available_time", doctor.available_time).strip()
+        doctor.status = request.form.get("status", doctor.status)
+
+        admin_db.session.commit()
+        flash("Doctor information updated.", "success")
+        return redirect(url_for("admin_doctors"))
+
+    return render_template("admin/doctor_edit.html", doctor=doctor)
+
+
+@app.route("/admin/doctors/<int:doctor_id>")
+@admin_panel_login_required
+def admin_doctor_detail(doctor_id):
+    doctor = admin_db.session.get(Doctor, doctor_id)
+    if not doctor:
+        flash("Doctor not found.", "danger")
+        return redirect(url_for("admin_doctors"))
+    return render_template("admin/doctor_detail.html", doctor=doctor)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# DEMO PAYMENT SYSTEM
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@app.route("/appointment/<int:appt_id>/pay", methods=["GET"])
+@login_required
+def payment_page(appt_id):
+    check_appointment_expiry()
+    appt = admin_db.session.get(Appointment, appt_id)
+    if not appt or appt.patient_id != session["user_id"]:
+        flash("Appointment not found.", "danger")
+        return redirect(url_for("my_appointments"))
+    if appt.status != "Accepted":
+        flash("Payment is only available for accepted appointments.", "warning")
+        return redirect(url_for("my_appointments"))
+    if appt.payment_status == "Completed":
+        flash("Payment already completed.", "info")
+        return redirect(url_for("my_appointments"))
+
+    advance_amount = round(float(appt.doctor.consultation_fee) * 0.5, 2)
+    # Time remaining for payment (3 hours from acceptance)
+    time_remaining = None
+    if appt.accepted_at:
+        deadline = appt.accepted_at + timedelta(hours=3)
+        remaining = deadline - datetime.utcnow()
+        if remaining.total_seconds() > 0:
+            total_secs = int(remaining.total_seconds())
+            time_remaining = {"hours": total_secs // 3600, "minutes": (total_secs % 3600) // 60, "seconds": total_secs % 60, "total_seconds": total_secs}
+        else:
+            flash("Payment deadline expired. Appointment has been cancelled.", "danger")
+            return redirect(url_for("my_appointments"))
+
+    return render_template("payment.html", appt=appt, advance_amount=advance_amount, time_remaining=time_remaining)
+
+
+@app.route("/appointment/<int:appt_id>/process-payment", methods=["POST"])
+@login_required
+def process_payment(appt_id):
+    appt = admin_db.session.get(Appointment, appt_id)
+    if not appt or appt.patient_id != session["user_id"]:
+        flash("Appointment not found.", "danger")
+        return redirect(url_for("my_appointments"))
+    if appt.status != "Accepted" or appt.payment_status == "Completed":
+        flash("Payment not applicable.", "warning")
+        return redirect(url_for("my_appointments"))
+
+    entered_pin = request.form.get("demo_pin", "").strip()
+    correct_pin = DemoPaymentSettings.get_pin()
+
+    if entered_pin == correct_pin:
+        appt.payment_status = "Completed"
+        appt.payment_completed = True
+        appt.status = "Confirmed"
+        # Notify patient
+        add_notification(
+            "patient", appt.patient_id,
+            f"Payment successful! Your appointment with Dr. {appt.doctor.full_name} on "
+            f"{appt.appointment_date.strftime('%d %b %Y')} at {appt.appointment_time} is now Confirmed.",
+            appointment_id=appt.id, notif_type="payment_done"
+        )
+        # Notify doctor
+        add_notification(
+            "doctor", appt.doctor_id,
+            f"Advance payment received from {appt.patient_name} for appointment on "
+            f"{appt.appointment_date.strftime('%d %b %Y')} at {appt.appointment_time}. Appointment confirmed.",
+            appointment_id=appt.id, notif_type="payment_received"
+        )
+        admin_db.session.commit()
+        flash("Payment successful! Your appointment is now Confirmed.", "success")
+    else:
+        flash("Incorrect PIN. Payment failed. This is a demo payment system — no real money is transferred.", "danger")
+
+    return redirect(url_for("my_appointments"))
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# NOTIFICATIONS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@app.route("/notifications")
+@login_required
+def patient_notifications():
+    notifs = (
+        admin_db.session.query(Notification)
+        .filter_by(recipient_type="patient", recipient_id=session["user_id"])
+        .order_by(Notification.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    # Mark all as read
+    admin_db.session.query(Notification).filter_by(
+        recipient_type="patient", recipient_id=session["user_id"], is_read=False
+    ).update({"is_read": True})
+    admin_db.session.commit()
+    return render_template("notifications.html", notifications=notifs)
+
+
+@app.route("/doctor/notifications")
+@doctor_login_required
+def doctor_notifications():
+    notifs = (
+        admin_db.session.query(Notification)
+        .filter_by(recipient_type="doctor", recipient_id=session["doctor_id"])
+        .order_by(Notification.created_at.desc())
+        .limit(50)
+        .all()
+    )
+    # Mark all as read
+    admin_db.session.query(Notification).filter_by(
+        recipient_type="doctor", recipient_id=session["doctor_id"], is_read=False
+    ).update({"is_read": True})
+    admin_db.session.commit()
+    return render_template("doctor_notifications.html", notifications=notifs)
+
+
+# ── AJAX: slots for a date (for booking page cards) ──────────────────────────
+
+@app.route("/doctors/<int:doctor_id>/booked-slots")
+@login_required
+def get_booked_slots(doctor_id):
+    date_str = request.args.get("date", "")
+    try:
+        appt_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+    except ValueError:
+        return jsonify({"booked": [], "slots": []})
+    patient_username = session.get("username")
+    slots = get_slots_for_date(doctor_id, appt_date, patient_username)
+    booked = [s["time"] for s in slots if s["state"] == "booked"]
+    return jsonify({"booked": booked, "slots": slots})
+
+
+# ── Doctor: Manage Slots ──────────────────────────────────────────────────────
+
+@app.route("/doctor/slots", methods=["GET", "POST"])
+@doctor_login_required
+def doctor_manage_slots():
+    doctor = admin_db.session.get(Doctor, session["doctor_id"])
+    if not doctor:
+        return redirect(url_for("doctor_login"))
+
+    if request.method == "POST":
+        action = request.form.get("action", "create")
+
+        if action == "create":
+            slot_date_str = request.form.get("slot_date", "").strip()
+            day_of_week = request.form.get("day_of_week", "").strip()
+            from_time = request.form.get("slot_from", "").strip()
+            to_time = request.form.get("slot_to", "").strip()
+            single_time = request.form.get("slot_time_single", "").strip()
+            is_private = request.form.get("is_private") == "1"
+            assigned_username = request.form.get("assigned_username", "").strip()
+
+            # Validate availability bounds
+            avail_from = avail_to = None
+            if doctor.available_time and "-" in doctor.available_time:
+                parts = doctor.available_time.split("-")
+                if len(parts) == 2:
+                    avail_from = _parse_hhmm(parts[0])
+                    avail_to = _parse_hhmm(parts[1])
+
+            # Determine times to create
+            times_to_create = []
+            if from_time and to_time:
+                ft = _parse_hhmm(from_time)
+                tt = _parse_hhmm(to_time)
+                if ft and tt and ft < tt:
+                    from datetime import timedelta as _td2
+                    from datetime import datetime as _dt2
+                    cur = _dt2(2000, 1, 1, ft.hour, ft.minute)
+                    end_ = _dt2(2000, 1, 1, tt.hour, tt.minute)
+                    while cur <= end_:
+                        times_to_create.append(cur.strftime("%H:%M"))
+                        cur += _td2(minutes=30)
+            elif single_time:
+                times_to_create = [single_time]
+
+            if not times_to_create:
+                flash("Please enter a valid time or time range.", "warning")
+                return redirect(url_for("doctor_manage_slots"))
+
+            # Validate against availability
+            errors = []
+            for t in times_to_create:
+                t_obj = _parse_hhmm(t)
+                if avail_from and avail_to and t_obj:
+                    if not (avail_from <= t_obj <= avail_to):
+                        errors.append(t)
+
+            if errors:
+                flash(f"Selected time(s) {', '.join(errors)} are outside your available working hours.", "danger")
+                return redirect(url_for("doctor_manage_slots"))
+
+            # Determine if date-specific or recurring
+            slot_date = None
+            if slot_date_str:
+                try:
+                    slot_date = datetime.strptime(slot_date_str, "%Y-%m-%d").date()
+                    day_of_week = None  # date-specific
+                except ValueError:
+                    pass
+
+            for t in times_to_create:
+                slot = DoctorSlot(
+                    doctor_id=doctor.id,
+                    slot_date=slot_date,
+                    day_of_week=day_of_week if not slot_date else None,
+                    slot_time=t,
+                    slot_type="custom",
+                    status="available",
+                    is_private=is_private,
+                    assigned_username=assigned_username if is_private else None,
+                )
+                admin_db.session.add(slot)
+
+            admin_db.session.commit()
+            flash(f"Created {len(times_to_create)} slot(s) successfully.", "success")
+
+        elif action == "delete":
+            slot_id = request.form.get("slot_id")
+            slot = admin_db.session.get(DoctorSlot, int(slot_id))
+            if slot and slot.doctor_id == doctor.id:
+                admin_db.session.delete(slot)
+                admin_db.session.commit()
+                flash("Slot deleted.", "success")
+
+        elif action == "toggle":
+            slot_id = request.form.get("slot_id")
+            slot = admin_db.session.get(DoctorSlot, int(slot_id))
+            if slot and slot.doctor_id == doctor.id:
+                slot.status = "disabled" if slot.status == "available" else "available"
+                admin_db.session.commit()
+                flash(f"Slot {'disabled' if slot.status == 'disabled' else 'enabled'}.", "success")
+
+        elif action == "edit":
+            slot_id = request.form.get("slot_id")
+            slot = admin_db.session.get(DoctorSlot, int(slot_id))
+            if slot and slot.doctor_id == doctor.id:
+                new_time = request.form.get("new_slot_time", "").strip()
+                if new_time:
+                    slot.slot_time = new_time
+                new_visibility = request.form.get("visibility")
+                if new_visibility == "public":
+                    slot.is_private = False
+                    slot.assigned_username = None
+                elif new_visibility == "private":
+                    slot.is_private = True
+                    slot.assigned_username = request.form.get("assigned_username", "").strip()
+                admin_db.session.commit()
+                flash("Slot updated.", "success")
+
+        return redirect(url_for("doctor_manage_slots"))
+
+    # GET: list all slots grouped
+    slots = admin_db.session.query(DoctorSlot).filter_by(doctor_id=doctor.id).order_by(
+        DoctorSlot.day_of_week, DoctorSlot.slot_date, DoctorSlot.slot_time
+    ).all()
+
+    # Parse available from/to for display
+    avail_from_str = avail_to_str = ""
+    if doctor.available_time and "-" in doctor.available_time:
+        parts = doctor.available_time.split("-")
+        if len(parts) == 2:
+            avail_from_str, avail_to_str = parts[0].strip(), parts[1].strip()
+
+    return render_template("doctor_slots.html",
+        doctor=doctor, slots=slots,
+        avail_from=avail_from_str, avail_to=avail_to_str,
+        days_of_week=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"]
+    )
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# ADMIN: DEMO PAYMENT SETTINGS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@app.route("/admin/settings/demo-pin", methods=["GET", "POST"])
+@admin_panel_login_required
+def admin_demo_pin_settings():
+    settings = admin_db.session.query(DemoPaymentSettings).first()
+    if not settings:
+        settings = DemoPaymentSettings(demo_pin="1234")
+        admin_db.session.add(settings)
+        admin_db.session.commit()
+
+    if request.method == "POST":
+        new_pin = request.form.get("demo_pin", "").strip()
+        if not new_pin.isdigit() or len(new_pin) < 4:
+            flash("Demo PIN must be at least 4 digits.", "error")
+        else:
+            settings.demo_pin = new_pin
+            settings.updated_at = datetime.utcnow()
+            admin_db.session.commit()
+            flash(f"Demo payment PIN updated to: {new_pin}", "success")
+        return redirect(url_for("admin_demo_pin_settings"))
+
+    return render_template("admin/demo_pin_settings.html", settings=settings)
+
+
+# ── Doctor edit profile: also handle new fields ────────────────────────────────
+
+@app.route("/doctor/profile/edit/extended", methods=["POST"])
+@doctor_login_required
+def doctor_edit_extended():
+    """Handle UPI / bank account / DOB update from edit profile page."""
+    doctor = admin_db.session.get(Doctor, session["doctor_id"])
+    if not doctor:
+        return redirect(url_for("doctor_login"))
+    dob_str = request.form.get("dob", "").strip()
+    if dob_str:
+        try:
+            doctor.dob = datetime.strptime(dob_str, "%Y-%m-%d").date()
+        except ValueError:
+            pass
+    upi = request.form.get("upi_id", "").strip()
+    if upi:
+        doctor.upi_id = upi
+    bank = request.form.get("bank_account_holder", "").strip()
+    if bank:
+        doctor.bank_account_holder = bank
+    admin_db.session.commit()
+    flash("Payment info updated.", "success")
+    return redirect(url_for("doctor_edit_profile"))
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PATIENT PROFILE (self-service)
+# ══════════════════════════════════════════════════════════════════════════════
+
+@app.route("/profile")
+@login_required
+def patient_profile():
+    """Show the logged-in patient their own profile."""
+    try:
+        conn = get_db()
+        cur  = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+        cur.execute("SELECT * FROM users WHERE id = %s", (session["user_id"],))
+        user = cur.fetchone()
+        cur.close()
+        conn.close()
+    except Exception:
+        flash("Could not load profile. Please try again.", "danger")
+        return redirect(url_for("dashboard"))
+
+    age = _calc_age(user["dob"]) if user else None
+    profile_complete = _is_profile_complete(user)
+    return render_template("patient_profile.html", user=user, age=age,
+                           profile_complete=profile_complete)
+
+
+@app.route("/profile/edit", methods=["GET", "POST"])
+@login_required
+def patient_profile_edit():
+    """Let the logged-in patient update their own profile information."""
+    if request.method == "POST":
+        dob_str         = request.form.get("dob", "").strip()
+        gender          = request.form.get("gender", "").strip()
+        mobile          = request.form.get("mobile", "").strip()
+        address         = request.form.get("address", "").strip()
+        state           = request.form.get("state", "").strip()
+        district        = request.form.get("district", "").strip()
+        city            = request.form.get("city", "").strip()
+        pincode         = request.form.get("pincode", "").strip()
+        blood_group     = request.form.get("blood_group", "").strip()
+        ec_name         = request.form.get("emergency_contact_name", "").strip()
+        ec_rel          = request.form.get("emergency_contact_relationship", "").strip()
+        ec_number       = request.form.get("emergency_contact_number", "").strip()
+
+        # Light validation
+        errors = []
+        if mobile and not re.match(r'^\+?[0-9]{10,15}$', mobile):
+            errors.append("Mobile number must be 10–15 digits.")
+        if pincode and not re.match(r'^[0-9]{6}$', pincode):
+            errors.append("PIN Code must be exactly 6 digits.")
+        if ec_number and not re.match(r'^\+?[0-9]{10,15}$', ec_number):
+            errors.append("Emergency contact number must be 10–15 digits.")
+        dob_parsed = None
+        if dob_str:
+            try:
+                from datetime import date as _date
+                dob_parsed = datetime.strptime(dob_str, "%Y-%m-%d").date()
+                if dob_parsed >= _date.today():
+                    errors.append("Date of birth must be in the past.")
+            except ValueError:
+                errors.append("Invalid date of birth format.")
+
+        if errors:
+            for err in errors:
+                flash(err, "danger")
+            return redirect(url_for("patient_profile_edit"))
+
+        try:
+            conn = get_db()
+            cur  = conn.cursor()
+            cur.execute(
+                """UPDATE users SET
+                       dob=%s, gender=%s, mobile=%s,
+                       address=%s, state=%s, district=%s, city=%s, pincode=%s,
+                       blood_group=%s,
+                       emergency_contact_name=%s, emergency_contact_relationship=%s,
+                       emergency_contact_number=%s
+                   WHERE id=%s""",
+                (dob_str or None, gender or None, mobile or None,
+                 address or None, state or None, district or None,
+                 city or None, pincode or None,
+                 blood_group or None,
+                 ec_name or None, ec_rel or None, ec_number or None,
+                 session["user_id"])
+            )
+            conn.commit()
+            cur.close()
+            conn.close()
+            flash("Profile updated successfully!", "success")
+            return redirect(url_for("patient_profile"))
+        except Exception as e:
+            app.logger.error("PROFILE UPDATE ERROR: %s", repr(e))
+            flash("Failed to update profile. Please try again.", "danger")
+            return redirect(url_for("patient_profile_edit"))
+
+    # GET — pre-fill from DB
+    try:
+        conn = get_db()
+        cur  = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+        cur.execute("SELECT * FROM users WHERE id = %s", (session["user_id"],))
+        user = cur.fetchone()
+        cur.close()
+        conn.close()
+    except Exception:
+        user = None
+    from datetime import date as _date
+    return render_template("patient_profile_edit.html", user=user,
+                           today_date=_date.today().isoformat())
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# PATIENT MANAGEMENT MODULE  (Doctor Panel)
+# ══════════════════════════════════════════════════════════════════════════════
+
+def _get_user_by_id(user_id):
+    """Return a DictCursor row for a user from the raw users table, or None."""
+    try:
+        conn = get_db()
+        cur = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+        cur.execute("SELECT * FROM users WHERE id = %s", (user_id,))
+        row = cur.fetchone()
+        cur.close()
+        conn.close()
+        return row
+    except Exception:
+        return None
+
+
+def _calc_age(dob):
+    """Return integer age from a date object, or None."""
+    if not dob:
+        return None
+    from datetime import date as _date
+    today = _date.today()
+    return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+
+
+@app.route("/doctor/patients")
+@doctor_login_required
+def doctor_patients():
+    """List all patients who have at least one non-cancelled appointment with this doctor."""
+    doctor_id = session["doctor_id"]
+    search = request.args.get("search", "").strip()
+    sort   = request.args.get("sort", "last_visit")
+
+    # All appointments for this doctor (any non-cancelled/rejected status)
+    all_appts = admin_db.session.query(Appointment).filter(
+        Appointment.doctor_id == doctor_id,
+        Appointment.status.notin_(["Rejected", "Cancelled", "Cancelled by Patient",
+                                   "Cancelled by Doctor", "Cancelled by Admin",
+                                   "Payment Expired"])
+    ).all()
+
+    if not all_appts:
+        return render_template("doctor_patients.html", patients=[], search=search, sort=sort)
+
+    # Group appointments by patient_id
+    from collections import defaultdict
+    patient_appts = defaultdict(list)
+    for a in all_appts:
+        patient_appts[a.patient_id].append(a)
+
+    patient_ids = list(patient_appts.keys())
+
+    # Fetch user rows in one query
+    try:
+        conn = get_db()
+        cur = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+        placeholders = ",".join(["%s"] * len(patient_ids))
+        base_params  = list(patient_ids)
+        search_sql   = ""
+        if search:
+            search_sql = (
+                " AND (username ILIKE %s"
+                " OR COALESCE(mobile,'') ILIKE %s"
+                " OR COALESCE(reg_number,'') ILIKE %s)"
+            )
+            base_params += [f"%{search}%", f"%{search}%", f"%{search}%"]
+        cur.execute(
+            f"SELECT * FROM users WHERE id IN ({placeholders}){search_sql}",
+            base_params,
+        )
+        user_rows = cur.fetchall()
+        cur.close()
+        conn.close()
+    except Exception:
+        user_rows = []
+
+    # Build patient summary list
+    patients = []
+    for u in user_rows:
+        pid   = u["id"]
+        appts = sorted(patient_appts[pid], key=lambda x: x.appointment_date)
+        completed = [a for a in appts if a.status == "Completed"]
+        last_visit   = appts[-1].appointment_date
+        total_visits = len(appts)
+        status = "New" if total_visits == 1 else "Existing"
+        patients.append({
+            "id":          pid,
+            "reg_number":  u["reg_number"] or f"MED{pid:06d}",
+            "name":        u["username"],
+            "dob":         u["dob"],
+            "age":         _calc_age(u["dob"]),
+            "gender":      u["gender"] or "—",
+            "mobile":      u["mobile"] or "—",
+            "last_visit":  last_visit,
+            "total_visits": total_visits,
+            "status":      status,
+        })
+
+    # Sort
+    if sort == "name":
+        patients.sort(key=lambda x: x["name"].lower())
+    elif sort == "reg_number":
+        patients.sort(key=lambda x: x["reg_number"])
+    else:   # last_visit (default)
+        patients.sort(key=lambda x: x["last_visit"], reverse=True)
+
+    return render_template("doctor_patients.html", patients=patients, search=search, sort=sort)
+
+
+@app.route("/doctor/patients/<int:patient_id>")
+@doctor_login_required
+def doctor_patient_detail(patient_id):
+    """Show full patient profile + visit history for THIS doctor only."""
+    doctor_id = session["doctor_id"]
+
+    # Security: only appointments belonging to this doctor
+    appts = admin_db.session.query(Appointment).filter_by(
+        doctor_id=doctor_id, patient_id=patient_id
+    ).order_by(Appointment.appointment_date.desc()).all()
+
+    if not appts:
+        flash("Patient not found or not associated with your account.", "danger")
+        return redirect(url_for("doctor_patients"))
+
+    # Get user record
+    user = _get_user_by_id(patient_id)
+    if not user:
+        flash("Patient record not found.", "danger")
+        return redirect(url_for("doctor_patients"))
+
+    age        = _calc_age(user["dob"])
+    reg_number = user["reg_number"] or f"MED{patient_id:06d}"
+
+    non_cancelled = [
+        a for a in appts
+        if a.status not in ("Rejected", "Cancelled", "Cancelled by Patient",
+                            "Cancelled by Doctor", "Cancelled by Admin", "Payment Expired")
+    ]
+    total_visits = len(non_cancelled)
+    last_visit   = non_cancelled[0].appointment_date if non_cancelled else None
+    patient_status = "New" if total_visits <= 1 else "Existing"
+
+    # Fetch clinical notes for these appointments in one query
+    appt_ids = [a.id for a in appts]
+    notes_map = {}
+    if appt_ids:
+        notes = admin_db.session.query(DoctorNote).filter(
+            DoctorNote.appointment_id.in_(appt_ids),
+            DoctorNote.doctor_id == doctor_id,
+        ).all()
+        notes_map = {n.appointment_id: n for n in notes}
+
+    return render_template(
+        "doctor_patient_detail.html",
+        patient=user,
+        age=age,
+        reg_number=reg_number,
+        appts=appts,
+        notes_map=notes_map,
+        total_visits=total_visits,
+        last_visit=last_visit,
+        patient_status=patient_status,
+    )
+
+
+@app.route("/doctor/appointment/<int:appt_id>/notes", methods=["GET", "POST"])
+@doctor_login_required
+def doctor_appointment_notes(appt_id):
+    """Add or edit clinical notes for a specific appointment."""
+    doctor_id = session["doctor_id"]
+    appt = admin_db.session.get(Appointment, appt_id)
+
+    if not appt or appt.doctor_id != doctor_id:
+        flash("Appointment not found.", "danger")
+        return redirect(url_for("doctor_dashboard"))
+
+    note = admin_db.session.query(DoctorNote).filter_by(appointment_id=appt_id).first()
+
+    if request.method == "POST":
+        if not note:
+            note = DoctorNote(
+                appointment_id=appt_id,
+                doctor_id=doctor_id,
+                patient_id=appt.patient_id,
+            )
+            admin_db.session.add(note)
+
+        note.chief_complaint   = request.form.get("chief_complaint", "").strip() or None
+        note.present_illness   = request.form.get("present_illness", "").strip() or None
+        note.diagnosis         = request.form.get("diagnosis", "").strip() or None
+        note.clinical_findings = request.form.get("clinical_findings", "").strip() or None
+        note.investigation     = request.form.get("investigation", "").strip() or None
+        note.treatment_plan    = request.form.get("treatment_plan", "").strip() or None
+        note.notes_text        = request.form.get("notes_text", "").strip() or None
+        followup_str = request.form.get("followup_date", "").strip()
+        if followup_str:
+            try:
+                note.followup_date = datetime.strptime(followup_str, "%Y-%m-%d").date()
+            except ValueError:
+                note.followup_date = None
+        else:
+            note.followup_date = None
+        note.updated_at = datetime.utcnow()
+
+        try:
+            admin_db.session.commit()
+            flash("Clinical notes saved successfully.", "success")
+        except Exception as e:
+            admin_db.session.rollback()
+            app.logger.error("[NOTES] Save error appt=%s: %s", appt_id, e)
+            flash("Failed to save notes. Please try again.", "danger")
+
+        return redirect(url_for("doctor_appointment_notes", appt_id=appt_id))
+
+    # GET — load patient info for the header
+    patient_user = _get_user_by_id(appt.patient_id)
+    reg_number   = None
+    age          = None
+    if patient_user:
+        reg_number = patient_user["reg_number"] or f"MED{appt.patient_id:06d}"
+        age        = _calc_age(patient_user["dob"])
+
+    return render_template(
+        "doctor_appointment_notes.html",
+        appt=appt,
+        note=note,
+        patient_user=patient_user,
+        reg_number=reg_number,
+        age=age,
+    )
 
 
 if __name__ == "__main__":

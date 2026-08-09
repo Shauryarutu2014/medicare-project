@@ -5,6 +5,17 @@
 <section class="dashboard-section">
   <div class="dashboard-container">
 
+    <!-- Profile Incomplete Banner -->
+    {% if not profile_complete %}
+    <div style="background:linear-gradient(135deg,#fef3c7,#fef9c3);border:1.5px solid #fbbf24;border-radius:14px;padding:16px 22px;margin-bottom:22px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;">
+      <div>
+        <div style="font-size:.95rem;font-weight:800;color:#92400e;margin-bottom:3px;">⚠️ Please complete your profile to continue enjoying all Medicare services.</div>
+        <div style="font-size:.84rem;color:#78350f;">Your medical details, address, and emergency contact are missing. Doctors need this information.</div>
+      </div>
+      <a href="{{ url_for('patient_profile_edit') }}" style="background:#d97706;color:#fff;border-radius:9px;padding:9px 20px;font-size:.88rem;font-weight:700;text-decoration:none;white-space:nowrap;display:inline-block;">Complete Profile →</a>
+    </div>
+    {% endif %}
+
     <!-- Welcome Header -->
     <div class="dashboard-header">
       <div class="welcome-left">
@@ -40,7 +51,11 @@
           <span class="stat-card-label">Yoga Poses</span>
         </div>
       </div>
-
+      <div class="stat-card stat-card-indigo">
+        <div class="stat-card-icon">🩺</div>
+        <div class="stat-card-info">
+          <span class="stat-card-number">{{ appointment_count }}</span>
+          <span class="stat-card-label">Appointments</span>
         </div>
       </div>
     </div>
@@ -76,6 +91,18 @@
         <h3>Health History</h3>
         <p>View your complete medicine search history and download your personal health report.</p>
         <span class="dash-card-arrow">View History →</span>
+      </a>
+      <a href="{{ url_for('find_doctors') }}" class="dash-card dash-card-blue">
+        <div class="dash-card-icon">🩺</div>
+        <h3>Find a Doctor</h3>
+        <p>Search verified doctors by specialization, city, or hospital and book an appointment online.</p>
+        <span class="dash-card-arrow">Find Doctor →</span>
+      </a>
+      <a href="{{ url_for('my_appointments') }}" class="dash-card dash-card-sky">
+        <div class="dash-card-icon">📅</div>
+        <h3>My Appointments</h3>
+        <p>View your upcoming and past appointments. Join video consultations for accepted bookings.</p>
+        <span class="dash-card-arrow">View Appointments →</span>
       </a>
     </div>
 

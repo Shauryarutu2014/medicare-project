@@ -1,0 +1,178 @@
+{% extends "admin/base.html" %}
+{% block title %}Dr. {{ doctor.full_name }} — AdminPanel{% endblock %}
+{% block page_title %}Doctor Detail{% endblock %}
+
+{% block top_actions %}
+<a href="{{ url_for('admin_edit_doctor', doctor_id=doctor.id) }}" style="background:#4f46e5;color:#fff;border:none;border-radius:8px;padding:8px 18px;font-size:.88rem;font-weight:700;text-decoration:none;cursor:pointer">Edit</a>
+<a href="{{ url_for('admin_doctors') }}" style="background:var(--surface);color:var(--text-muted);border:1.5px solid var(--border);border-radius:8px;padding:8px 14px;font-size:.88rem;font-weight:600;text-decoration:none;margin-left:8px">← Back</a>
+{% endblock %}
+
+{% block head %}
+<style>
+.doc-detail-hero { background: linear-gradient(135deg,#4f46e5,#7c3aed); border-radius: 14px; padding: 28px 32px; color: #fff; display: flex; gap: 22px; align-items: center; margin-bottom: 22px; }
+.det-avatar { width: 88px; height: 88px; border-radius: 50%; object-fit: cover; border: 3px solid rgba(255,255,255,.35); flex-shrink: 0; }
+.det-placeholder { width: 88px; height: 88px; border-radius: 50%; background: rgba(255,255,255,.2); display: flex; align-items: center; justify-content: center; font-size: 2.5rem; flex-shrink: 0; }
+.det-name { font-size: 1.5rem; font-weight: 800; margin: 0 0 4px; }
+.det-spec { opacity: .88; font-size: 1rem; font-weight: 600; }
+.det-qual { opacity: .78; font-size: .9rem; margin-top: 4px; }
+.badge { display: inline-block; padding: 4px 12px; border-radius: 20px; font-size: .82rem; font-weight: 700; margin-left: 12px; vertical-align: middle; }
+.badge-pending { background: rgba(255,255,255,.2); color: #fff; }
+.badge-approved { background: #dcfce7; color: #166534; }
+.badge-rejected { background: #fee2e2; color: #991b1b; }
+.approve-actions { display: flex; gap: 10px; margin-top: 12px; }
+.btn-approve-lg { background: #16a34a; color: #fff; border: none; border-radius: 8px; padding: 9px 22px; font-size: .9rem; font-weight: 700; cursor: pointer; }
+.btn-reject-lg { background: #dc2626; color: #fff; border: none; border-radius: 8px; padding: 9px 22px; font-size: .9rem; font-weight: 700; cursor: pointer; }
+.info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.info-item label { display: block; font-size: .78rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: .06em; margin-bottom: 3px; }
+.info-item span { font-size: .93rem; color: var(--text); font-weight: 500; }
+.appt-stat { display: flex; gap: 16px; flex-wrap: wrap; margin-bottom: 22px; }
+.appt-stat-item { background: var(--surface); border-radius: 12px; padding: 14px 22px; text-align: center; flex: 1; min-width: 100px; }
+.appt-stat-num { font-size: 1.6rem; font-weight: 800; color: var(--primary); }
+.appt-stat-label { font-size: .8rem; color: var(--text-muted); font-weight: 600; }
+.doc-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(200px,1fr)); gap: 14px; }
+.doc-card { background: var(--surface); border: 1.5px solid var(--border); border-radius: 10px; padding: 14px; }
+.doc-card-label { font-size: .78rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 8px; }
+.doc-thumb { width: 100%; height: 120px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); }
+.doc-no-thumb { width: 100%; height: 120px; background: #e0e7ff; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 2.5rem; }
+.doc-view-btn { display: block; text-align: center; margin-top: 8px; background: #4f46e5; color: #fff; border-radius: 6px; padding: 6px 0; font-size: .82rem; font-weight: 700; text-decoration: none; }
+.doc-view-btn:hover { background: #4338ca; }
+</style>
+{% endblock %}
+
+{% block content %}
+
+<!-- Hero -->
+<div class="doc-detail-hero">
+  {% if doctor.profile_photo %}
+    <img src="{{ url_for('static', filename=doctor.profile_photo) }}" class="det-avatar" alt="Dr. {{ doctor.full_name }}" />
+  {% else %}
+    <div class="det-placeholder">👨‍⚕️</div>
+  {% endif %}
+  <div style="flex:1">
+    <div class="det-name">
+      Dr. {{ doctor.full_name }}
+      <span class="badge badge-{{ doctor.status }}">{{ doctor.status|title }}</span>
+    </div>
+    <div class="det-spec">{{ doctor.specialization }}</div>
+    <div class="det-qual">{{ doctor.qualification }} · {{ doctor.experience_years }} yrs · ₹{{ doctor.consultation_fee }}</div>
+    <div class="approve-actions">
+      {% if doctor.status != 'approved' %}
+      <form method="POST" action="{{ url_for('admin_approve_doctor', doctor_id=doctor.id) }}" style="display:inline">
+        <button class="btn-approve-lg">✓ Approve</button>
+      </form>
+      {% endif %}
+      {% if doctor.status != 'rejected' %}
+      <form method="POST" action="{{ url_for('admin_reject_doctor', doctor_id=doctor.id) }}" style="display:inline">
+        <button class="btn-reject-lg">✗ Reject</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- Appointment stats -->
+<div class="appt-stat">
+  <div class="appt-stat-item"><div class="appt-stat-num">{{ doctor.appointments|length }}</div><div class="appt-stat-label">Total Appointments</div></div>
+  <div class="appt-stat-item"><div class="appt-stat-num">{{ doctor.total_patients }}</div><div class="appt-stat-label">Unique Patients</div></div>
+  <div class="appt-stat-item"><div class="appt-stat-num">{{ doctor.appointments|selectattr('status','equalto','Accepted')|list|length }}</div><div class="appt-stat-label">Accepted</div></div>
+  <div class="appt-stat-item"><div class="appt-stat-num">{{ doctor.appointments|selectattr('status','equalto','Completed')|list|length }}</div><div class="appt-stat-label">Completed</div></div>
+</div>
+
+<!-- Profile Info -->
+<div class="card" style="margin-bottom:20px">
+  <div class="card-header"><div class="card-title">Profile Information</div></div>
+  <div class="card-content">
+    <div class="info-grid">
+      <div class="info-item"><label>Registration Number</label><span>{{ doctor.registration_number }}</span></div>
+      <div class="info-item"><label>Qualification</label><span>{{ doctor.qualification }}</span></div>
+      <div class="info-item"><label>Specialization</label><span>{{ doctor.specialization }}</span></div>
+      <div class="info-item"><label>Experience</label><span>{{ doctor.experience_years }} years</span></div>
+      <div class="info-item"><label>Date of Birth</label><span>{{ doctor.dob.strftime('%d %b %Y') if doctor.dob else '—' }}</span></div>
+      <div class="info-item"><label>Hospital / Clinic</label><span>{{ doctor.hospital_name }}</span></div>
+      <div class="info-item"><label>Consultation Fee</label><span>₹{{ doctor.consultation_fee }}</span></div>
+      <div class="info-item"><label>Available Days</label><span>{{ doctor.available_days or '—' }}</span></div>
+      <div class="info-item"><label>Available Time</label><span>{{ doctor.available_time or '—' }}</span></div>
+      <div class="info-item"><label>Phone</label><span>{{ doctor.phone }}</span></div>
+      <div class="info-item"><label>Email</label><span>{{ doctor.email }}</span></div>
+      <div class="info-item"><label>UPI / PhonePe ID</label><span>{{ doctor.upi_id or '—' }}</span></div>
+      <div class="info-item"><label>Bank Account Holder</label><span>{{ doctor.bank_account_holder or '—' }}</span></div>
+      <div class="info-item"><label>City / District / State</label><span>{{ doctor.city }}, {{ doctor.district }}, {{ doctor.state }}</span></div>
+      <div class="info-item"><label>Address</label><span>{{ doctor.address }}</span></div>
+      <div class="info-item"><label>Registered On</label><span>{{ doctor.created_at.strftime('%d %b %Y, %I:%M %p') if doctor.created_at else '—' }}</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- Documents -->
+{% if doctor.documents %}
+<div class="card" style="margin-bottom:20px">
+  <div class="card-header"><div class="card-title">📄 Uploaded Documents ({{ doctor.documents|length }})</div></div>
+  <div class="card-content">
+    <div class="doc-grid">
+      {% for doc in doctor.documents %}
+      <div class="doc-card">
+        <div class="doc-card-label">{{ doc.doc_label or doc.doc_type }}</div>
+        {% set ext = doc.filename.rsplit('.', 1)[-1].lower() if '.' in doc.filename else '' %}
+        {% if ext in ['jpg','jpeg','png','gif','webp'] %}
+          <img src="{{ url_for('static', filename=doc.file_path) }}" class="doc-thumb" alt="{{ doc.doc_label }}" />
+        {% else %}
+          <div class="doc-no-thumb">📄</div>
+        {% endif %}
+        <a href="{{ url_for('static', filename=doc.file_path) }}" target="_blank" class="doc-view-btn">View Document</a>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% else %}
+<div class="card" style="margin-bottom:20px">
+  <div class="card-header"><div class="card-title">📄 Uploaded Documents</div></div>
+  <div class="card-content" style="color:var(--text-muted);font-size:.9rem;padding:20px;">No documents uploaded.</div>
+</div>
+{% endif %}
+
+<!-- Appointments -->
+{% if doctor.appointments %}
+<div class="card">
+  <div class="card-header"><div class="card-title">Appointments ({{ doctor.appointments|length }})</div></div>
+  <div class="card-content" style="padding:0">
+    <table style="width:100%;border-collapse:collapse;font-size:.87rem">
+      <thead>
+        <tr style="background:var(--surface)">
+          <th style="padding:10px 14px;text-align:left;color:var(--text-muted);font-size:.78rem;text-transform:uppercase;border-bottom:1.5px solid var(--border)">Patient</th>
+          <th style="padding:10px 14px;text-align:left;color:var(--text-muted);font-size:.78rem;text-transform:uppercase;border-bottom:1.5px solid var(--border)">Date</th>
+          <th style="padding:10px 14px;text-align:left;color:var(--text-muted);font-size:.78rem;text-transform:uppercase;border-bottom:1.5px solid var(--border)">Time</th>
+          <th style="padding:10px 14px;text-align:left;color:var(--text-muted);font-size:.78rem;text-transform:uppercase;border-bottom:1.5px solid var(--border)">Type</th>
+          <th style="padding:10px 14px;text-align:left;color:var(--text-muted);font-size:.78rem;text-transform:uppercase;border-bottom:1.5px solid var(--border)">Status</th>
+          <th style="padding:10px 14px;text-align:left;color:var(--text-muted);font-size:.78rem;text-transform:uppercase;border-bottom:1.5px solid var(--border)">Payment</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for a in doctor.appointments|sort(attribute='appointment_date', reverse=True) %}
+        <tr>
+          <td style="padding:11px 14px;border-bottom:1px solid var(--border)">{{ a.patient_name }}</td>
+          <td style="padding:11px 14px;border-bottom:1px solid var(--border)">{{ a.appointment_date.strftime('%d %b %Y') }}</td>
+          <td style="padding:11px 14px;border-bottom:1px solid var(--border)">{{ a.appointment_time }}</td>
+          <td style="padding:11px 14px;border-bottom:1px solid var(--border)">{{ a.consultation_type }}</td>
+          <td style="padding:11px 14px;border-bottom:1px solid var(--border)">
+            <span style="display:inline-block;padding:2px 9px;border-radius:20px;font-size:.75rem;font-weight:700;
+              background:{% if a.status=='Accepted' %}#dcfce7{% elif a.status=='Rejected' %}#fee2e2{% elif a.status=='Completed' or a.status=='Confirmed' %}#e0e7ff{% elif a.status=='Cancelled' %}#fee2e2{% else %}#fef9c3{% endif %};
+              color:{% if a.status=='Accepted' %}#166534{% elif a.status=='Rejected' %}#991b1b{% elif a.status=='Completed' or a.status=='Confirmed' %}#3730a3{% elif a.status=='Cancelled' %}#991b1b{% else %}#92400e{% endif %}">
+              {{ a.status }}
+            </span>
+          </td>
+          <td style="padding:11px 14px;border-bottom:1px solid var(--border)">
+            {% if a.payment_status == 'Completed' %}
+              <span style="color:#16a34a;font-weight:700;">Paid ✓</span>
+            {% elif a.payment_status == 'Expired' %}
+              <span style="color:#dc2626;font-weight:700;">Expired</span>
+            {% else %}—{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,209 @@
+{% extends "base.html" %}
+{% block title %}Clinical Notes — Appt #{{ appt.id }}{% endblock %}
+
+{% block extra_head %}
+<style>
+.notes-section { padding: 40px 0 80px; min-height: 100vh; background: #f8fafc; }
+.notes-container { max-width: 860px; margin: 0 auto; padding: 0 20px; }
+.back-link { display: inline-flex; align-items: center; gap: 6px; color: #4f46e5; font-weight: 600; text-decoration: none; font-size: .9rem; margin-bottom: 20px; }
+.back-link:hover { text-decoration: underline; }
+
+/* Appointment summary bar */
+.appt-bar { background: linear-gradient(135deg,#4f46e5,#7c3aed); border-radius: 14px; padding: 20px 26px; color: #fff; margin-bottom: 24px; display: flex; gap: 24px; flex-wrap: wrap; align-items: center; }
+.appt-bar-item { font-size: .88rem; opacity: .92; }
+.appt-bar-item strong { display: block; font-size: 1rem; opacity: 1; font-weight: 800; }
+.appt-bar-item label { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; opacity: .7; }
+
+/* Patient info row */
+.patient-bar { background: #fff; border-radius: 12px; box-shadow: 0 1px 8px rgba(0,0,0,.06); padding: 16px 22px; margin-bottom: 24px; display: grid; grid-template-columns: repeat(4,1fr); gap: 14px; }
+.pi-item label { display: block; font-size: .72rem; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: .06em; margin-bottom: 3px; }
+.pi-item span  { font-size: .9rem; color: #1e293b; font-weight: 600; }
+.reg-tag { font-family: monospace; font-size: .88rem; font-weight: 700; color: #4f46e5; background: #ede9fe; padding: 2px 8px; border-radius: 6px; }
+
+/* Notes form card */
+.notes-card { background: #fff; border-radius: 16px; box-shadow: 0 2px 14px rgba(0,0,0,.07); padding: 32px 36px; }
+.notes-card h2 { font-size: 1.15rem; font-weight: 800; color: #1e293b; margin: 0 0 24px; border-bottom: 1px solid #f1f5f9; padding-bottom: 14px; }
+.field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.field-full  { grid-column: 1 / -1; }
+.form-field  { margin-bottom: 0; }
+.form-field label { display: block; font-weight: 700; color: #374151; margin-bottom: 6px; font-size: .88rem; }
+.form-field textarea {
+  width: 100%; padding: 10px 14px; border: 1.5px solid #e2e8f0; border-radius: 10px;
+  font-size: .9rem; color: #1e293b; background: #f8fafc; box-sizing: border-box;
+  resize: vertical; min-height: 76px; transition: border-color .2s; font-family: inherit;
+}
+.form-field textarea:focus { outline: none; border-color: #4f46e5; background: #fff; }
+.form-field input[type="date"] {
+  width: 100%; padding: 10px 14px; border: 1.5px solid #e2e8f0; border-radius: 10px;
+  font-size: .9rem; color: #1e293b; background: #f8fafc; box-sizing: border-box;
+}
+.form-field input[type="date"]:focus { outline: none; border-color: #4f46e5; background: #fff; }
+.btn-save { width: 100%; background: linear-gradient(135deg,#4f46e5,#7c3aed); color: #fff; border: none; border-radius: 12px; padding: 13px; font-size: 1rem; font-weight: 700; cursor: pointer; margin-top: 24px; }
+.btn-save:hover { opacity: .88; }
+.btn-save:disabled { opacity: .6; cursor: not-allowed; }
+.section-label { font-size: .72rem; font-weight: 800; color: #94a3b8; text-transform: uppercase; letter-spacing: .08em; grid-column: 1/-1; margin-top: 8px; padding-bottom: 4px; border-bottom: 1px solid #f1f5f9; }
+.last-updated { font-size: .78rem; color: #94a3b8; text-align: right; margin-top: 10px; }
+
+@media(max-width:680px){ .field-grid{grid-template-columns:1fr;} .patient-bar{grid-template-columns:1fr 1fr;} }
+@media(max-width:420px){ .patient-bar{grid-template-columns:1fr;} .notes-card{padding:22px 16px;} }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="notes-section">
+  <div class="notes-container">
+
+    {% if appt.patient_id %}
+    <a href="{{ url_for('doctor_patient_detail', patient_id=appt.patient_id) }}" class="back-link">← Back to Patient Record</a>
+    {% else %}
+    <a href="{{ url_for('doctor_dashboard') }}" class="back-link">← Back to Dashboard</a>
+    {% endif %}
+
+    <!-- Appointment Summary -->
+    <div class="appt-bar">
+      <div class="appt-bar-item">
+        <label>Appointment</label>
+        <strong>#{{ appt.id }}</strong>
+      </div>
+      <div class="appt-bar-item">
+        <label>Patient</label>
+        <strong>{{ appt.patient_name }}</strong>
+      </div>
+      <div class="appt-bar-item">
+        <label>Date</label>
+        <strong>{{ appt.appointment_date.strftime('%d %b %Y') }}</strong>
+      </div>
+      <div class="appt-bar-item">
+        <label>Time</label>
+        <strong>{{ appt.appointment_time }}</strong>
+      </div>
+      <div class="appt-bar-item">
+        <label>Type</label>
+        <strong>{{ appt.consultation_type }}</strong>
+      </div>
+      <div class="appt-bar-item">
+        <label>Status</label>
+        <strong>{{ appt.status }}</strong>
+      </div>
+    </div>
+
+    <!-- Patient Info Bar (auto-filled) -->
+    {% if patient_user %}
+    <div class="patient-bar">
+      <div class="pi-item">
+        <label>Reg. No.</label>
+        <span><span class="reg-tag">{{ reg_number or '—' }}</span></span>
+      </div>
+      <div class="pi-item">
+        <label>Full Name</label>
+        <span>{{ patient_user.username }}</span>
+      </div>
+      <div class="pi-item">
+        <label>Age</label>
+        <span>{% if age %}{{ age }} yrs{% else %}—{% endif %}</span>
+      </div>
+      <div class="pi-item">
+        <label>Gender</label>
+        <span>{{ patient_user.gender or '—' }}</span>
+      </div>
+      <div class="pi-item">
+        <label>Date of Birth</label>
+        <span>{% if patient_user.dob %}{{ patient_user.dob.strftime('%d %b %Y') }}{% else %}—{% endif %}</span>
+      </div>
+      <div class="pi-item">
+        <label>Mobile</label>
+        <span>{{ patient_user.mobile or '—' }}</span>
+      </div>
+      <div class="pi-item">
+        <label>Blood Group</label>
+        <span>{{ patient_user.blood_group or '—' }}</span>
+      </div>
+      <div class="pi-item">
+        <label>Email</label>
+        <span>{{ patient_user.email }}</span>
+      </div>
+    </div>
+    {% endif %}
+
+    <!-- Patient's own reason for visit (read-only reference) -->
+    {% if appt.reason_for_visit or appt.notes %}
+    <div style="background:#fff7ed;border:1.5px solid #fed7aa;border-radius:12px;padding:14px 20px;margin-bottom:24px;">
+      <div style="font-size:.75rem;font-weight:700;color:#92400e;text-transform:uppercase;letter-spacing:.06em;margin-bottom:4px;">Patient's Stated Reason</div>
+      <div style="font-size:.9rem;color:#78350f;">{{ appt.reason_for_visit or appt.notes }}</div>
+    </div>
+    {% endif %}
+
+    <!-- Clinical Notes Form -->
+    <div class="notes-card">
+      <h2>🩺 Clinical Notes{% if note %} <span style="font-size:.75rem;font-weight:600;color:#94a3b8;margin-left:8px;">Editing</span>{% else %} <span style="font-size:.75rem;font-weight:600;color:#94a3b8;margin-left:8px;">New</span>{% endif %}</h2>
+
+      <form method="POST">
+        <div class="field-grid">
+
+          <div class="section-label">📝 Consultation</div>
+
+          <div class="form-field">
+            <label>Chief Complaint</label>
+            <textarea name="chief_complaint" placeholder="Primary complaint described by the patient…">{{ note.chief_complaint or '' if note else '' }}</textarea>
+          </div>
+          <div class="form-field">
+            <label>Present Illness</label>
+            <textarea name="present_illness" placeholder="History of present illness…">{{ note.present_illness or '' if note else '' }}</textarea>
+          </div>
+
+          <div class="section-label">🔬 Findings & Diagnosis</div>
+
+          <div class="form-field">
+            <label>Clinical Findings</label>
+            <textarea name="clinical_findings" placeholder="Examination findings…">{{ note.clinical_findings or '' if note else '' }}</textarea>
+          </div>
+          <div class="form-field">
+            <label>Diagnosis</label>
+            <textarea name="diagnosis" placeholder="Working / final diagnosis…">{{ note.diagnosis or '' if note else '' }}</textarea>
+          </div>
+          <div class="form-field field-full">
+            <label>Investigation Advised</label>
+            <textarea name="investigation" placeholder="Tests, labs, or imaging ordered…" style="min-height:56px;">{{ note.investigation or '' if note else '' }}</textarea>
+          </div>
+
+          <div class="section-label">💊 Treatment</div>
+
+          <div class="form-field field-full">
+            <label>Treatment Plan / Medicines Prescribed</label>
+            <textarea name="treatment_plan" placeholder="Medicines, dosage, duration…">{{ note.treatment_plan or '' if note else '' }}</textarea>
+          </div>
+
+          <div class="section-label">📅 Follow-up & Notes</div>
+
+          <div class="form-field">
+            <label>Follow-up Date</label>
+            <input type="date" name="followup_date"
+                   value="{{ note.followup_date.strftime('%Y-%m-%d') if note and note.followup_date else '' }}" />
+          </div>
+          <div class="form-field">
+            <label>Doctor's Notes (internal)</label>
+            <textarea name="notes_text" placeholder="Any additional observations or notes…">{{ note.notes_text or '' if note else '' }}</textarea>
+          </div>
+
+        </div>
+
+        <button type="submit" class="btn-save" id="saveBtn">💾 Save Clinical Notes</button>
+
+        {% if note %}
+        <p class="last-updated">Last saved: {{ note.updated_at.strftime('%d %b %Y, %I:%M %p') if note.updated_at else '—' }}</p>
+        {% endif %}
+      </form>
+    </div>
+
+  </div>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+document.getElementById('saveBtn').addEventListener('click', function() {
+  this.disabled = true;
+  this.textContent = 'Saving…';
+});
+</script>
+{% endblock %}

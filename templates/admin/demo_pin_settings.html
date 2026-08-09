@@ -1,0 +1,60 @@
+{% extends "admin/base.html" %}
+{% block title %}Demo Payment PIN — Admin{% endblock %}
+
+{% block content %}
+<div style="max-width:560px;margin:0 auto;padding:32px 20px;">
+
+  <div style="margin-bottom:24px;">
+    <h1 style="font-size:1.7rem;font-weight:800;color:#1e293b;margin:0 0 6px;">💳 Demo Payment PIN Settings</h1>
+    <p style="color:#64748b;margin:0;">Set the PIN patients will enter to simulate a successful payment. This is for demo purposes only — no real money is involved.</p>
+  </div>
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for cat, msg in messages %}
+      <div style="padding:10px 16px;border-radius:8px;margin-bottom:16px;font-size:.9rem;font-weight:600;
+        {% if cat=='success' %}background:#dcfce7;color:#166534;border:1px solid #86efac;
+        {% else %}background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;{% endif %}">
+        {{ msg }}
+      </div>
+    {% endfor %}
+  {% endwith %}
+
+  <div style="background:#fff;border-radius:16px;box-shadow:0 2px 16px rgba(0,0,0,.07);padding:32px;">
+
+    <div style="background:#fef9c3;border:1.5px solid #fde68a;border-radius:10px;padding:14px 18px;margin-bottom:24px;">
+      <strong style="color:#78350f;">⚠️ Current Demo PIN:</strong>
+      <span style="font-size:1.5rem;font-weight:900;color:#92400e;letter-spacing:.2em;margin-left:10px;">{{ settings.demo_pin }}</span>
+    </div>
+
+    <form method="POST">
+      <div style="margin-bottom:20px;">
+        <label style="display:block;font-weight:700;color:#374151;margin-bottom:8px;">New Demo PIN (4–8 digits)</label>
+        <input type="text" name="demo_pin" maxlength="8" pattern="[0-9]{4,8}" placeholder="e.g. 1234"
+          style="width:100%;padding:12px 16px;border:2px solid #e2e8f0;border-radius:10px;font-size:1.2rem;font-weight:800;letter-spacing:.2em;text-align:center;box-sizing:border-box;background:#f8fafc;"
+          required />
+        <small style="color:#94a3b8;font-size:.8rem;">Digits only. Minimum 4 digits.</small>
+      </div>
+      <button type="submit"
+        style="background:linear-gradient(135deg,#4f46e5,#7c3aed);color:#fff;border:none;border-radius:10px;padding:12px 28px;font-size:.95rem;font-weight:700;cursor:pointer;width:100%;">
+        Update Demo PIN
+      </button>
+    </form>
+
+    <div style="margin-top:28px;padding-top:20px;border-top:1px solid #f1f5f9;">
+      <h3 style="font-size:.95rem;font-weight:700;color:#374151;margin-bottom:10px;">How it works</h3>
+      <ul style="color:#64748b;font-size:.85rem;line-height:1.8;padding-left:18px;margin:0;">
+        <li>When a doctor accepts an appointment, the patient receives a 3-hour window to pay.</li>
+        <li>The patient opens the payment page and enters this PIN to simulate payment.</li>
+        <li>If the PIN is correct, the appointment status becomes <strong>Confirmed</strong>.</li>
+        <li>If payment is not made within 3 hours, the appointment is automatically cancelled.</li>
+        <li><strong>No real money is transferred.</strong> This is purely a demo system.</li>
+      </ul>
+    </div>
+
+    <div style="margin-top:20px;">
+      <a href="{{ url_for('admin_dashboard') }}"
+        style="color:#4f46e5;font-weight:600;text-decoration:none;font-size:.9rem;">← Back to Dashboard</a>
+    </div>
+  </div>
+</div>
+{% endblock %}

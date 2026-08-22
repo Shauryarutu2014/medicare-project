@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prescription Proof — {{ order.order_number }}</title>
+  <style>
+    body{margin:0;background:#f1f5f9;color:#1e293b;font:15px Arial,sans-serif;padding:28px}
+    .card{max-width:680px;margin:auto;background:#fff;border-radius:14px;padding:28px;box-shadow:0 4px 18px #0f172a14}
+    h1{color:#07587d;margin-top:0}.label{color:#64748b;font-size:12px;text-transform:uppercase;font-weight:700;margin-top:18px}
+    .value{font-size:18px;font-weight:700;margin-top:4px}.notice{background:#ecfeff;border-left:4px solid #0891b2;padding:12px;margin:20px 0;line-height:1.5}
+    table{width:100%;border-collapse:collapse;margin-top:10px}th,td{text-align:left;padding:10px;border-bottom:1px solid #e2e8f0}th{color:#64748b;font-size:12px;text-transform:uppercase}
+    @media print{body{padding:0;background:#fff}.card{box-shadow:none}}
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>Medicare Prescription Proof</h1>
+    <div class="notice">This is an order-scoped purchase proof. It intentionally excludes the patient's diagnosis, clinical notes, medical history, and unrelated prescriptions.</div>
+    <div class="label">Order</div><div class="value">{{ order.order_number }}</div>
+    <div class="label">Prescription reference</div><div class="value">{{ proof.prescription_reference }}</div>
+    <div class="label">Submitted</div><div class="value">{{ proof.submitted_at.strftime('%d %b %Y, %I:%M %p') }}</div>
+    <div class="label">Medicine in this order</div>
+    <table><thead><tr><th>Medicine</th><th>Quantity</th></tr></thead><tbody>
+      {% for item in order.items %}<tr><td>{{ item.product.medicine_name }}</td><td>{{ item.quantity }}</td></tr>{% endfor %}
+    </tbody></table>
+    <p style="color:#64748b;margin-top:24px">Verify and dispense according to your pharmacy's professional procedures and applicable law.</p>
+  </main>
+</body>
+</html>

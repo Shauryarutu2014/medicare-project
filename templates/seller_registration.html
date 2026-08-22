@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Register Pharmacy — Medicare{% endblock %}
+{% block extra_head %}<style>
+.reg-wrap{padding:55px 20px 80px;background:linear-gradient(135deg,#eff6ff,#f8fafc)}.reg-card{max-width:1050px;margin:auto;background:#fff;border-radius:22px;padding:42px;box-shadow:0 10px 35px #1e40af12}.reg-card h1{margin:0;color:#172033}.sub{color:#64748b;margin:8px 0 28px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:17px}.section{grid-column:1/-1;color:#2563eb;font-size:.78rem;text-transform:uppercase;font-weight:800;letter-spacing:.08em;border-bottom:2px solid #dbeafe;padding:13px 0 7px}.field label{display:block;font-size:.83rem;font-weight:700;color:#334155;margin-bottom:5px}.field input,.field select,.field textarea{width:100%;box-sizing:border-box;border:1px solid #dbe3ef;border-radius:9px;padding:10px;background:#f8fafc}.field textarea{min-height:72px}.full{grid-column:1/-1}.upload{border:1px dashed #93c5fd;border-radius:10px;padding:12px;background:#eff6ff}.upload label{display:block;font-weight:700;font-size:.84rem;margin-bottom:6px}.notice{grid-column:1/-1;background:#fffbeb;border:1px solid #fde68a;color:#92400e;padding:12px;border-radius:10px;font-size:.87rem}.submit{grid-column:1/-1;background:#2563eb;color:#fff;border:0;border-radius:10px;padding:14px;font-weight:800;font-size:1rem;cursor:pointer}@media(max-width:700px){.grid{grid-template-columns:1fr}.reg-card{padding:25px}.full,.section,.submit,.notice{grid-column:auto}}
+</style>{% endblock %}
+{% block content %}<section class="reg-wrap"><div class="reg-card">
+<h1>🏥 Register as a Medicine Seller</h1><p class="sub">Submit your business for review. Selling is enabled only after Medicare admin approval.</p>
+<form method="post" enctype="multipart/form-data" class="grid">
+<div class="section">Business information</div>
+{% for name,label in [('company_name','Company / Pharmacy Name *'),('business_type','Business Type *'),('owner_name','Owner / Authorized Person *'),('contact_number','Contact Number *'),('email','Business Email *'),('website','Website (optional)'),('state','State *'),('district','District *'),('city','City *'),('pincode','Pincode *')] %}
+<div class="field"><label>{{ label }}</label><input name="{{ name }}" value="{{ form.get(name,'') }}" {% if name=='email' %}type="email"{% endif %}{% if '*' in label %} required{% endif %}></div>
+{% endfor %}<div class="field full"><label>Business Address *</label><textarea name="address" required>{{ form.get('address','') }}</textarea></div>
+<div class="field"><label>Username *</label><input name="username" value="{{ form.get('username','') }}" required autocomplete="username"></div>
+<div class="section">Regulatory information</div>
+{% for name,label in [('drug_license_number','Drug Licence Number *'),('drug_license_type','Drug Licence Type'),('license_authority','Issuing Authority'),('gst_number','GST Number (optional)'),('business_registration_number','Business Registration Number (optional)')] %}
+<div class="field"><label>{{ label }}</label><input name="{{ name }}" value="{{ form.get(name,'') }}"{% if '*' in label %} required{% endif %}></div>
+{% endfor %}<div class="field"><label>Licence Valid From</label><input type="date" name="license_valid_from"></div><div class="field"><label>Licence Expiry Date</label><input type="date" name="license_expiry_date"></div>
+<div class="section">Pharmacist information (where applicable)</div>
+{% for name,label in [('pharmacist_full_name','Full Name'),('pharmacist_qualification','Qualification'),('pharmacist_registration_number','Registration Number'),('pharmacist_registration_authority','Registration Authority'),('pharmacist_contact_number','Contact Number')] %}
+<div class="field"><label>{{ label }}</label><input name="{{ name }}"></div>
+{% endfor %}<div class="field"><label>Registration / Licence Expiry</label><input type="date" name="pharmacist_expiry_date"></div>
+<div class="section">Documents</div><div class="notice">Upload only relevant business documents. Required documents can be configured and reviewed by the admin; unsupported or unverifiable documents will not create a verified status.</div>
+{% for name,label in [('doc_drug_license','Drug Licence'),('doc_gst','GST Certificate'),('doc_business_registration','Business Registration Certificate'),('doc_pharmacist_registration','Pharmacist Registration Certificate'),('doc_pharmacy_proof','Pharmacy / Company Proof'),('doc_authorized_person','Authorized Person Proof')] %}
+<div class="upload"><label>{{ label }}</label><input type="file" name="{{ name }}" accept=".pdf,.png,.jpg,.jpeg,.gif,.webp"></div>
+{% endfor %}
+<div class="section">Account security</div><div class="field"><label>Password *</label><input type="password" name="password" required minlength="6" autocomplete="new-password"></div><div class="field"><label>Confirm Password *</label><input type="password" name="confirm_password" required minlength="6" autocomplete="new-password"></div>
+<button class="submit">Submit for Verification</button>
+</form></div></section>{% endblock %}

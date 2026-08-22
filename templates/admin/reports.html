@@ -1,0 +1,8 @@
+{% extends "admin/base.html" %}
+{% block title %}Product Reports — AdminPanel{% endblock %}
+{% block page_title %}Product Reports{% endblock %}
+{% block content %}
+<div class="card"><div class="card-content" style="padding:0;overflow:auto"><table style="width:100%;border-collapse:collapse;font-size:.85rem"><thead><tr><th style="padding:12px;text-align:left">Product</th><th style="padding:12px;text-align:left">Reason</th><th style="padding:12px;text-align:left">Details</th><th style="padding:12px;text-align:left">Status</th><th style="padding:12px;text-align:left">Action</th></tr></thead><tbody>
+{% for report in reports %}<tr style="border-top:1px solid var(--border)"><td style="padding:12px"><b>{{ report.product.medicine_name }}</b><br><small>{{ report.product.seller.company_name }}</small></td><td style="padding:12px">{{ report.reason }}</td><td style="padding:12px">{{ report.description or '—' }}</td><td style="padding:12px">{{ report.status|title }}</td><td style="padding:12px">{% if report.status=='open' %}<form method="post" action="{{ url_for('admin_marketplace_report_action',report_id=report.id,action='resolve') }}" style="display:inline"><button style="background:#16a34a;color:#fff;border:0;border-radius:6px;padding:6px 9px;font-weight:700">Resolve</button></form><form method="post" action="{{ url_for('admin_marketplace_report_action',report_id=report.id,action='dismiss') }}" style="display:inline"><button style="background:#64748b;color:#fff;border:0;border-radius:6px;padding:6px 9px;font-weight:700">Dismiss</button></form>{% else %}—{% endif %}</td></tr>{% else %}<tr><td colspan="5" style="padding:35px;text-align:center;color:#64748b">No product reports yet.</td></tr>{% endfor %}
+</tbody></table></div></div>
+{% endblock %}

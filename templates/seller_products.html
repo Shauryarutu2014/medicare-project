@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Products — {{ seller.company_name }}{% endblock %}
+{% block extra_head %}<style>
+.market-wrap{padding:40px 20px 70px;background:#f8fafc;min-height:78vh}.market-inner{max-width:1180px;margin:auto}.market-head{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}.market-head h1{margin:0;color:#172033}.card{background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:22px;margin:20px 0}.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}.full{grid-column:1/-1}.field label{display:block;font-size:.82rem;font-weight:800;color:#334155;margin-bottom:5px}.field input,.field select,.field textarea{width:100%;box-sizing:border-box;padding:10px;border:1px solid #dbe3ef;border-radius:9px;background:#f8fafc}.field textarea{min-height:75px}.check{display:flex;gap:8px;align-items:center;font-weight:700;color:#334155}.submit{border:0;border-radius:9px;background:#2563eb;color:#fff;padding:11px 18px;font-weight:800;cursor:pointer}.table-wrap{overflow:auto}.table{width:100%;border-collapse:collapse;font-size:.86rem}.table th,.table td{padding:12px 10px;border-bottom:1px solid #e5e7eb;text-align:left;white-space:nowrap}.badge{padding:4px 9px;border-radius:99px;background:#fef3c7;color:#92400e;font-weight:800;font-size:.76rem}.badge.ok{background:#dcfce7;color:#166534}.badge.bad{background:#fee2e2;color:#991b1b}@media(max-width:650px){.grid{grid-template-columns:1fr}.full{grid-column:auto}}
+</style>{% endblock %}
+{% block content %}<section class="market-wrap"><div class="market-inner">
+<div class="market-head"><div><p style="color:#64748b">Company Dashboard</p><h1>Medicine Products</h1></div><a href="{{ url_for('seller_dashboard') }}" style="color:#2563eb;font-weight:800">← Dashboard</a></div>
+{% if seller.status != 'approved' or not seller.is_active_verified %}<div class="card" style="background:#fffbeb;color:#92400e">Product creation is available only to approved sellers with a current licence.</div>{% else %}
+<div class="card"><h2>Add a medicine</h2><p style="color:#64748b">Listings are reviewed by Medicare before they appear publicly. Use factual product information only.</p>
+ <form method="post" enctype="multipart/form-data" class="grid">
+{% for name,label in [('medicine_name','Medicine Name *'),('generic_name','Generic / Active Ingredient'),('active_ingredient','Active Ingredient (if different)'),('brand_name','Brand Name'),('manufacturer','Manufacturer'),('strength','Strength'),('pack_size','Pack Size'),('batch_number','Batch / Lot Number')] %}
+<div class="field"><label>{{ label }}</label><input name="{{ name }}" value="{{ form.get(name,'') }}" {% if '*' in label %}required{% endif %}></div>
+{% endfor %}
+<div class="field"><label>Dosage Form</label><select name="dosage_form"><option value="">Select</option>{% for form_name in dosage_forms %}<option>{{ form_name }}</option>{% endfor %}</select></div>
+<div class="field"><label>Price *</label><input type="number" name="price" min="0" step="0.01" required></div>
+<div class="field"><label>Stock Quantity</label><input type="number" name="stock" min="0" value="0"></div>
+<div class="field"><label>Low Stock Threshold</label><input type="number" name="low_stock_threshold" min="0" value="5"></div>
+<div class="field"><label>Manufacturing Date</label><input type="date" name="manufacturing_date"></div>
+<div class="field"><label>Expiry Date *</label><input type="date" name="expiry_date" required></div>
+ <div class="field full"><label>Medicine Photo * <small>(JPG, PNG, WEBP; max 5 MB)</small></label><input type="file" name="medicine_photo" accept=".jpg,.jpeg,.png,.webp" required></div>
+<div class="field full"><label>Product Information</label><textarea name="product_information" placeholder="Factual composition and usage information. Avoid cure guarantees."></textarea></div>
+<div class="field full"><label>Storage Information</label><textarea name="storage_information"></textarea></div>
+<label class="check full"><input type="checkbox" name="prescription_required"> Prescription required for this product</label>
+<div class="full"><button class="submit">Submit for Admin Approval</button></div>
+</form></div>{% endif %}
+<div class="card"><h2>Your listings</h2><div class="table-wrap"><table class="table"><thead><tr><th>Medicine</th><th>Price</th><th>Stock</th><th>Expiry</th><th>Prescription</th><th>Status</th></tr></thead><tbody>
+ {% for product in products %}<tr><td>{% if product.photo_path %}<img src="{{ url_for('marketplace_product_photo',product_id=product.id) }}" alt="{{ product.medicine_name }}" style="width:54px;height:54px;object-fit:cover;border-radius:8px;vertical-align:middle;margin-right:8px">{% endif %}<b>{{ product.medicine_name }}</b><br><small style="color:#64748b">{{ product.generic_name or 'Generic not supplied' }}</small></td><td>₹{{ '%.2f'|format(product.price|float) }}</td><td>{{ product.stock }}{% if product.stock <= product.low_stock_threshold %} <span class="badge">Low stock</span>{% endif %}</td><td>{{ product.expiry_date }}</td><td>{{ 'Required' if product.prescription_required else 'Not required' }}</td><td><span class="badge {% if product.status=='approved' %}ok{% elif product.status in ['rejected','suspended','recalled'] %}bad{% endif %}">{{ product.status|title }}</span></td></tr>{% else %}<tr><td colspan="6" style="text-align:center;color:#64748b;padding:30px">No products submitted yet.</td></tr>{% endfor %}
+</tbody></table></div></div>
+</div></section>{% endblock %}

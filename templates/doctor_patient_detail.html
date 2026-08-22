@@ -97,27 +97,27 @@
         </div>
         <div class="detail-item">
           <label>Email</label>
-          <span>{{ patient.email }}</span>
+          <span>{{ patient.email or 'Not provided' }}</span>
         </div>
         <div class="detail-item">
           <label>Date of Birth</label>
-          <span>{% if patient.dob %}{{ patient.dob.strftime('%d %b %Y') }}{% else %}—{% endif %}</span>
+          <span>{% if patient.dob %}{{ patient.dob.strftime('%d %b %Y') }}{% else %}Not provided{% endif %}</span>
         </div>
         <div class="detail-item">
           <label>Age</label>
-          <span>{% if age %}{{ age }} years{% else %}—{% endif %}</span>
+          <span>{% if age %}{{ age }} years{% else %}Not provided{% endif %}</span>
         </div>
         <div class="detail-item">
           <label>Gender</label>
-          <span>{{ patient.gender or '—' }}</span>
+          <span>{{ patient.gender or 'Not provided' }}</span>
         </div>
         <div class="detail-item">
           <label>Mobile</label>
-          <span>{{ patient.mobile or '—' }}</span>
+          <span>{{ patient.mobile or 'Not provided' }}</span>
         </div>
         <div class="detail-item">
           <label>Blood Group</label>
-          <span>{{ patient.blood_group or '—' }}</span>
+          <span>{{ patient.blood_group or 'Not provided' }}</span>
         </div>
         <div class="detail-item">
           <label>Emergency Contact</label>
@@ -125,12 +125,12 @@
             {% if patient.emergency_contact_name %}
               {{ patient.emergency_contact_name }}
               {% if patient.emergency_contact_relationship %} ({{ patient.emergency_contact_relationship }}){% endif %}
-            {% else %}{{ patient.emergency_contact or '—' }}{% endif %}
+            {% else %}{{ patient.emergency_contact or 'Not provided' }}{% endif %}
           </span>
         </div>
         <div class="detail-item">
           <label>Emergency Mobile</label>
-          <span>{{ patient.emergency_contact_number or '—' }}</span>
+          <span>{{ patient.emergency_contact_number or 'Not provided' }}</span>
         </div>
         <div class="detail-item" style="grid-column:1/-1;">
           <label>Address</label>
@@ -140,7 +140,7 @@
             {% if patient.district %}, {{ patient.district }}{% endif %}
             {% if patient.state %} — {{ patient.state }}{% endif %}
             {% if patient.pincode %} {{ patient.pincode }}{% endif %}
-            {% if not patient.address and not patient.city and not patient.state %}—{% endif %}
+            {% if not patient.address and not patient.city and not patient.state %}Not provided{% endif %}
           </span>
         </div>
       </div>
@@ -207,6 +207,38 @@
       </table>
       {% else %}
       <div class="empty-msg">No visits recorded yet.</div>
+      {% endif %}
+    </div>
+
+    <div class="pd-card" style="padding:20px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;">
+      <div>
+        <h3 style="margin:0 0 4px;color:#1e293b;">Prescription History</h3>
+        <p style="margin:0;color:#64748b;font-size:.88rem;">Create a structured prescription using this patient's verified profile details.</p>
+      </div>
+      <a href="{{ url_for('doctor_create_prescription', patient_id=patient.id) }}" class="btn-notes" style="padding:10px 16px;">＋ Create Prescription</a>
+    </div>
+
+    <div class="pd-card">
+      <div class="pd-card-header"><span>🧾</span><h3>Prescription History</h3></div>
+      {% if prescriptions %}
+      <table class="vh-table">
+        <thead>
+          <tr><th>Prescription Date</th><th>Visit Date</th><th>Diagnosis</th><th>Follow-Up</th><th>Actions</th></tr>
+        </thead>
+        <tbody>
+          {% for rx in prescriptions %}
+          <tr>
+            <td><strong>{{ rx.created_at.strftime('%d %b %Y') }}</strong><br><small>{{ rx.prescription_number }}</small></td>
+            <td>{% if rx.appointment %}{{ rx.appointment.appointment_date.strftime('%d %b %Y') }}{% else %}Not linked{% endif %}</td>
+            <td><span class="notes-chip" title="{{ rx.diagnosis or '' }}">{{ rx.diagnosis or 'Not provided' }}</span></td>
+            <td>{% if rx.followup_date %}{{ rx.followup_date.strftime('%d %b %Y') }}{% else %}As advised{% endif %}</td>
+            <td><a href="{{ url_for('doctor_view_prescription', prescription_id=rx.id) }}" class="btn-notes">View / Print</a></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% else %}
+      <div class="empty-msg">No prescriptions have been issued for this patient.</div>
       {% endif %}
     </div>
 

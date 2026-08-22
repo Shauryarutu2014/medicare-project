@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}My Prescriptions — Medicare{% endblock %}
+{% block extra_head %}
+<style>
+.my-rx-page{background:#f8fafc;min-height:70vh;padding:42px 20px}.my-rx-wrap{max-width:980px;margin:auto}.my-rx-wrap h1{color:#07587d}.my-rx-card{background:#fff;border-radius:14px;padding:18px 22px;margin:12px 0;box-shadow:0 2px 12px rgba(15,23,42,.06);display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap}.my-rx-card p{margin:5px 0;color:#64748b}.my-rx-btn{background:#07587d;color:#fff;padding:9px 14px;border-radius:7px;text-decoration:none;font-weight:700}
+</style>
+{% endblock %}
+{% block content %}
+<section class="my-rx-page"><div class="my-rx-wrap">
+  <h1>My Prescriptions</h1>
+  <p style="color:#64748b">Prescriptions issued by your Medicare doctors.</p>
+  {% for rx in prescriptions %}
+  <article class="my-rx-card">
+    <div><strong style="color:#07587d">{{ rx.prescription_number }}</strong><p>Dr. {{ rx.doctor.full_name }} · {{ rx.doctor.hospital_name }}</p><p>{{ rx.created_at.strftime('%d %b %Y, %I:%M %p') }}{% if rx.diagnosis %} · {{ rx.diagnosis }}{% endif %}</p></div>
+    <a class="my-rx-btn" href="{{ url_for('patient_view_prescription', prescription_id=rx.id) }}">View / Print →</a>
+  </article>
+  {% else %}<div class="my-rx-card"><p>No prescriptions have been issued to you yet.</p></div>{% endfor %}
+</div></section>
+{% endblock %}

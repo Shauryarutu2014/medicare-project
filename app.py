@@ -4,6 +4,13 @@ import json
 import random
 import csv
 import io
+import uuid
+import secrets
+import hashlib
+import smtplib
+import threading
+import mimetypes
+from email.message import EmailMessage
 from functools import wraps
 from datetime import datetime, timedelta
 import psycopg2
@@ -17,7 +24,7 @@ from datetime import datetime, timezone
 
 from flask import (
     Flask, render_template, request, redirect, url_for,
-    session, flash, Response, jsonify
+    session, flash, Response, jsonify, send_file, abort
 )
 from flask_sqlalchemy import SQLAlchemy
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -61,10 +68,15 @@ app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
 }
 app.config["UPLOAD_FOLDER"] = os.path.join(os.path.dirname(__file__), "static", "uploads", "doctors")
 app.config["DOCS_FOLDER"] = os.path.join(os.path.dirname(__file__), "static", "uploads", "doctor_docs")
-app.config["ALLOWED_EXTENSIONS"] = {"png", "jpg", "jpeg", "gif", "webp"}
+app.config["PHARMACY_DOCS_FOLDER"] = os.path.join(os.path.dirname(__file__), "static", "uploads", "pharmacy_docs")
+app.config["MEDICINE_PHOTOS_FOLDER"] = os.path.join(os.path.dirname(__file__), "static", "uploads", "medicine_products")
+app.config["ALLOWED_EXTENSIONS"] = {"png", "jpg", "jpeg", "webp"}
 app.config["ALLOWED_DOC_EXTENSIONS"] = {"png", "jpg", "jpeg", "gif", "webp", "pdf"}
+app.config["MAX_CONTENT_LENGTH"] = 8 * 1024 * 1024
 os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 os.makedirs(app.config["DOCS_FOLDER"], exist_ok=True)
+os.makedirs(app.config["PHARMACY_DOCS_FOLDER"], exist_ok=True)
+os.makedirs(app.config["MEDICINE_PHOTOS_FOLDER"], exist_ok=True)
 admin_db = SQLAlchemy(app)
 
 # ── Admin Panel Models ─────────────────────────────────────────────────────────
@@ -102,7 +114,7 @@ class AdminAppUser(admin_db.Model):
     __tablename__ = "admin_app_users"
     id = admin_db.Column(admin_db.Integer, primary_key=True)
     username = admin_db.Column(admin_db.String(80), unique=True, nullable=False)
-    email = admin_db.Column(admin_db.String(120), unique=True, nullable=False)
+    email = admin_db.Column(admin_db.String(120), nullable=False)
     password_hash = admin_db.Column(admin_db.String(255), nullable=False)
     role = admin_db.Column(admin_db.String(20), default="user")
     status = admin_db.Column(admin_db.String(20), default="active")
@@ -114,6 +126,117 @@ class AdminAppUser(admin_db.Model):
     @property
     def search_count(self):
         return len(self.searches)
+
+
+class AccountToken(admin_db.Model):
+    """Hash-only, expiring, single-use tokens for all existing account types."""
+    __tablename__ = "account_tokens"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    owner_type = admin_db.Column(admin_db.String(20), nullable=False)  # user, doctor, seller, admin
+    owner_id = admin_db.Column(admin_db.Integer, nullable=False)
+    email = admin_db.Column(admin_db.String(255), nullable=False)
+    token_hash = admin_db.Column(admin_db.String(128), unique=True, nullable=False)
+    purpose = admin_db.Column(admin_db.String(30), nullable=False)  # registration, email_change, password_reset
+    new_email = admin_db.Column(admin_db.String(255), nullable=True)
+    expires_at = admin_db.Column(admin_db.DateTime, nullable=False)
+    used_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+
+class PendingEmailChange(admin_db.Model):
+    __tablename__ = "pending_email_changes"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    owner_type = admin_db.Column(admin_db.String(20), nullable=False)
+    owner_id = admin_db.Column(admin_db.Integer, nullable=False)
+    old_email = admin_db.Column(admin_db.String(255), nullable=False)
+    new_email = admin_db.Column(admin_db.String(255), nullable=False)
+    token_hash = admin_db.Column(admin_db.String(128), unique=True, nullable=False)
+    expires_at = admin_db.Column(admin_db.DateTime, nullable=False)
+    verified_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+
+class AccountCreationAudit(admin_db.Model):
+    __tablename__ = "account_creation_audits"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    created_by_admin_id = admin_db.Column(admin_db.Integer, nullable=False)
+    account_type = admin_db.Column(admin_db.String(20), nullable=False)
+    account_id = admin_db.Column(admin_db.Integer, nullable=False)
+    username = admin_db.Column(admin_db.String(150), nullable=True)
+    email = admin_db.Column(admin_db.String(255), nullable=False)
+    creation_method = admin_db.Column(admin_db.String(30), nullable=False, default="admin_created")
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+
+class AccountAuditLog(admin_db.Model):
+    __tablename__ = "account_audit_logs"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    admin_id = admin_db.Column(admin_db.Integer, nullable=False)
+    action = admin_db.Column(admin_db.String(60), nullable=False)
+    account_type = admin_db.Column(admin_db.String(20), nullable=False)
+    account_id = admin_db.Column(admin_db.Integer, nullable=False)
+    old_value = admin_db.Column(admin_db.String(255), nullable=True)
+    new_value = admin_db.Column(admin_db.String(255), nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+
+class AdminNotification(admin_db.Model):
+    __tablename__ = "admin_notifications"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    title = admin_db.Column(admin_db.String(180), nullable=False)
+    message = admin_db.Column(admin_db.Text, nullable=False)
+    object_type = admin_db.Column(admin_db.String(50), nullable=True)
+    object_id = admin_db.Column(admin_db.Integer, nullable=True)
+    is_read = admin_db.Column(admin_db.Boolean, default=False, nullable=False)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+
+class EmailDeliveryLog(admin_db.Model):
+    __tablename__ = "email_delivery_logs"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    recipient = admin_db.Column(admin_db.String(255), nullable=False)
+    subject = admin_db.Column(admin_db.String(255), nullable=False)
+    purpose = admin_db.Column(admin_db.String(40), nullable=False)
+    status = admin_db.Column(admin_db.String(20), nullable=False)
+    error = admin_db.Column(admin_db.Text, nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+
+class DocumentVerification(admin_db.Model):
+    """Automated OCR/metadata consistency screening plus human decision."""
+    __tablename__ = "document_verifications"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    owner_type = admin_db.Column(admin_db.String(20), nullable=False)
+    owner_id = admin_db.Column(admin_db.Integer, nullable=False)
+    document_id = admin_db.Column(admin_db.Integer, nullable=False)
+    document_type = admin_db.Column(admin_db.String(150), nullable=False)
+    ai_status = admin_db.Column(admin_db.String(30), default="pending_ai_review", nullable=False)
+    extracted_information = admin_db.Column(admin_db.Text, nullable=True)
+    ai_flags = admin_db.Column(admin_db.Text, nullable=True)
+    verification_result = admin_db.Column(admin_db.Text, nullable=True)
+    final_status = admin_db.Column(admin_db.String(30), default="pending_admin_review", nullable=False)
+    reviewed_by = admin_db.Column(admin_db.Integer, nullable=True)
+    reviewed_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    admin_note = admin_db.Column(admin_db.Text, nullable=True)
+    email_sent = admin_db.Column(admin_db.Boolean, default=False, nullable=False)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+    updated_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class DocumentVerificationAudit(admin_db.Model):
+    """Immutable audit trail for every internal document decision."""
+    __tablename__ = "document_verification_audits"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    verification_id = admin_db.Column(admin_db.Integer, nullable=False)
+    applicant_id = admin_db.Column(admin_db.Integer, nullable=False)
+    account_type = admin_db.Column(admin_db.String(20), nullable=False)
+    document_id = admin_db.Column(admin_db.Integer, nullable=False)
+    admin_id = admin_db.Column(admin_db.Integer, nullable=False)
+    previous_status = admin_db.Column(admin_db.String(40), nullable=False)
+    new_status = admin_db.Column(admin_db.String(40), nullable=False)
+    action = admin_db.Column(admin_db.String(40), nullable=False)
+    admin_note = admin_db.Column(admin_db.Text, nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow, nullable=False)
 
 
 class AdminSearchHistory(admin_db.Model):
@@ -136,6 +259,9 @@ class DoctorDocument(admin_db.Model):
     doc_label = admin_db.Column(admin_db.String(150), nullable=True)
     filename = admin_db.Column(admin_db.String(300), nullable=False)
     file_path = admin_db.Column(admin_db.String(500), nullable=False)
+    verification_status = admin_db.Column(admin_db.String(30), default="pending", nullable=False)
+    ai_status = admin_db.Column(admin_db.String(30), default="pending_ai_review", nullable=False)
+    ai_flags = admin_db.Column(admin_db.Text, nullable=True)
     uploaded_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
 
 
@@ -154,7 +280,8 @@ class Doctor(admin_db.Model):
     city = admin_db.Column(admin_db.String(100), nullable=False)
     address = admin_db.Column(admin_db.Text, nullable=False)
     phone = admin_db.Column(admin_db.String(20), nullable=False)
-    email = admin_db.Column(admin_db.String(120), unique=True, nullable=False)
+    email = admin_db.Column(admin_db.String(120), nullable=False)
+    username = admin_db.Column(admin_db.String(120), unique=True, nullable=True)
     experience_years = admin_db.Column(admin_db.Integer, default=0)
     consultation_fee = admin_db.Column(admin_db.Numeric(10, 2), default=0)
     available_days = admin_db.Column(admin_db.String(200), nullable=True)
@@ -162,6 +289,12 @@ class Doctor(admin_db.Model):
     profile_photo = admin_db.Column(admin_db.String(300), nullable=True)
     password_hash = admin_db.Column(admin_db.String(255), nullable=False)
     status = admin_db.Column(admin_db.String(20), default="pending")  # pending, approved, rejected
+    email_verified = admin_db.Column(admin_db.Boolean, default=False, nullable=False)
+    email_verified_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    verification_method = admin_db.Column(admin_db.String(30), default="self_registered", nullable=False)
+    ai_verification_status = admin_db.Column(admin_db.String(30), default="pending", nullable=False)
+    ai_verification_note = admin_db.Column(admin_db.Text, nullable=True)
+    verification_completed_at = admin_db.Column(admin_db.DateTime, nullable=True)
     created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
     # Extended fields
     dob = admin_db.Column(admin_db.Date, nullable=True)
@@ -318,6 +451,319 @@ class DoctorNote(admin_db.Model):
     doctor = admin_db.relationship(
         "Doctor", backref=admin_db.backref("clinical_notes", lazy=True)
     )
+
+
+# ── Doctor Prescriptions ─────────────────────────────────────────────────────
+# This is separate from MarketplacePrescription: the latter stores an uploaded
+# document submitted to a pharmacy, while this model is the doctor's authored
+# Medicare prescription and its structured medicine rows.
+class Prescription(admin_db.Model):
+    __tablename__ = "prescriptions"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    prescription_number = admin_db.Column(admin_db.String(40), unique=True, nullable=False)
+    doctor_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("doctors.id"), nullable=False)
+    patient_id = admin_db.Column(admin_db.Integer, nullable=False)
+    appointment_id = admin_db.Column(
+        admin_db.Integer, admin_db.ForeignKey("appointments.id"), nullable=True
+    )
+    chief_complaint = admin_db.Column(admin_db.Text, nullable=True)
+    present_illness = admin_db.Column(admin_db.Text, nullable=True)
+    clinical_findings = admin_db.Column(admin_db.Text, nullable=True)
+    diagnosis = admin_db.Column(admin_db.Text, nullable=True)
+    treatment_plan = admin_db.Column(admin_db.Text, nullable=True)
+    clinical_notes = admin_db.Column(admin_db.Text, nullable=True)
+    followup_date = admin_db.Column(admin_db.Date, nullable=True)
+    followup_instructions = admin_db.Column(admin_db.Text, nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = admin_db.Column(
+        admin_db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
+    )
+
+    doctor = admin_db.relationship(
+        "Doctor", backref=admin_db.backref("prescriptions", lazy=True)
+    )
+    appointment = admin_db.relationship(
+        "Appointment", backref=admin_db.backref("prescriptions", lazy=True)
+    )
+    medicines = admin_db.relationship(
+        "PrescriptionMedicine",
+        backref="prescription",
+        lazy=True,
+        cascade="all, delete-orphan",
+        order_by="PrescriptionMedicine.position",
+    )
+
+
+class PrescriptionMedicine(admin_db.Model):
+    __tablename__ = "prescription_medicines"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    prescription_id = admin_db.Column(
+        admin_db.Integer, admin_db.ForeignKey("prescriptions.id", ondelete="CASCADE"),
+        nullable=False
+    )
+    position = admin_db.Column(admin_db.Integer, nullable=False, default=0)
+    medicine_name = admin_db.Column(admin_db.String(200), nullable=False)
+    generic_name = admin_db.Column(admin_db.String(200), nullable=True)
+    strength = admin_db.Column(admin_db.String(100), nullable=True)
+    dosage = admin_db.Column(admin_db.String(120), nullable=True)
+    time_of_taking = admin_db.Column(admin_db.String(160), nullable=True)
+    duration = admin_db.Column(admin_db.String(100), nullable=True)
+    instructions = admin_db.Column(admin_db.Text, nullable=True)
+    prescription_required = admin_db.Column(admin_db.Boolean, default=False, nullable=False)
+
+
+# ── Medicine Marketplace / Pharmacy Portal Models ─────────────────────────────
+# These models intentionally live in the existing SQLAlchemy database so the
+# marketplace shares the current admin authentication and database lifecycle.
+
+class PharmacyCompany(admin_db.Model):
+    __tablename__ = "pharmacy_companies"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    company_name = admin_db.Column(admin_db.String(180), nullable=False)
+    business_type = admin_db.Column(admin_db.String(80), nullable=False)
+    owner_name = admin_db.Column(admin_db.String(150), nullable=False)
+    address = admin_db.Column(admin_db.Text, nullable=False)
+    state = admin_db.Column(admin_db.String(100), nullable=False)
+    district = admin_db.Column(admin_db.String(100), nullable=False)
+    city = admin_db.Column(admin_db.String(100), nullable=False)
+    pincode = admin_db.Column(admin_db.String(10), nullable=False)
+    contact_number = admin_db.Column(admin_db.String(20), nullable=False)
+    email = admin_db.Column(admin_db.String(150), nullable=False)
+    username = admin_db.Column(admin_db.String(120), unique=True, nullable=True)
+    website = admin_db.Column(admin_db.String(255), nullable=True)
+    drug_license_number = admin_db.Column(admin_db.String(120), nullable=False)
+    drug_license_type = admin_db.Column(admin_db.String(100), nullable=True)
+    license_authority = admin_db.Column(admin_db.String(180), nullable=True)
+    license_valid_from = admin_db.Column(admin_db.Date, nullable=True)
+    license_expiry_date = admin_db.Column(admin_db.Date, nullable=True)
+    gst_number = admin_db.Column(admin_db.String(40), nullable=True)
+    business_registration_number = admin_db.Column(admin_db.String(120), nullable=True)
+    password_hash = admin_db.Column(admin_db.String(255), nullable=False)
+    status = admin_db.Column(admin_db.String(30), default="pending", nullable=False)
+    email_verified = admin_db.Column(admin_db.Boolean, default=False, nullable=False)
+    email_verified_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    verification_method = admin_db.Column(admin_db.String(30), default="self_registered", nullable=False)
+    ai_verification_status = admin_db.Column(admin_db.String(30), default="pending", nullable=False)
+    review_note = admin_db.Column(admin_db.Text, nullable=True)
+    verified_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    verified_by = admin_db.Column(admin_db.Integer, nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+    documents = admin_db.relationship("PharmacyDocument", backref="pharmacy", lazy=True, cascade="all, delete-orphan")
+    pharmacists = admin_db.relationship("Pharmacist", backref="pharmacy", lazy=True, cascade="all, delete-orphan")
+    products = admin_db.relationship("MedicineProduct", backref="seller", lazy=True)
+
+    def check_password(self, password):
+        return _bcrypt.checkpw(password.encode(), self.password_hash.encode())
+
+    @property
+    def is_active_verified(self):
+        return self.status == "approved" and not (
+            self.license_expiry_date and self.license_expiry_date < datetime.utcnow().date()
+        )
+
+    @property
+    def status_label(self):
+        return {"pending": "Pending Verification", "under_review": "Under Review",
+                "approved": "Approved", "rejected": "Rejected",
+                "suspended": "Suspended"}.get(self.status, self.status.title())
+
+
+class PharmacyDocument(admin_db.Model):
+    __tablename__ = "pharmacy_documents"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    pharmacy_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("pharmacy_companies.id"), nullable=False)
+    document_type = admin_db.Column(admin_db.String(100), nullable=False)
+    document_number = admin_db.Column(admin_db.String(120), nullable=True)
+    filename = admin_db.Column(admin_db.String(300), nullable=False)
+    file_path = admin_db.Column(admin_db.String(500), nullable=False)
+    expiry_date = admin_db.Column(admin_db.Date, nullable=True)
+    verification_status = admin_db.Column(admin_db.String(20), default="pending", nullable=False)
+    ai_status = admin_db.Column(admin_db.String(30), default="pending_ai_review", nullable=False)
+    ai_flags = admin_db.Column(admin_db.Text, nullable=True)
+    verified_by = admin_db.Column(admin_db.Integer, nullable=True)
+    verified_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    uploaded_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+
+class Pharmacist(admin_db.Model):
+    __tablename__ = "pharmacists"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    pharmacy_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("pharmacy_companies.id"), nullable=False)
+    full_name = admin_db.Column(admin_db.String(150), nullable=False)
+    qualification = admin_db.Column(admin_db.String(180), nullable=True)
+    registration_number = admin_db.Column(admin_db.String(120), nullable=True)
+    registration_authority = admin_db.Column(admin_db.String(180), nullable=True)
+    contact_number = admin_db.Column(admin_db.String(20), nullable=True)
+    expiry_date = admin_db.Column(admin_db.Date, nullable=True)
+    verification_status = admin_db.Column(admin_db.String(20), default="pending", nullable=False)
+    review_note = admin_db.Column(admin_db.Text, nullable=True)
+    verified_by = admin_db.Column(admin_db.Integer, nullable=True)
+    verified_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+    documents = admin_db.relationship("PharmacistDocument", backref="pharmacist", lazy=True, cascade="all, delete-orphan")
+
+    @property
+    def is_verified(self):
+        return self.verification_status == "verified" and not (
+            self.expiry_date and self.expiry_date < datetime.utcnow().date()
+        )
+
+
+class PharmacistDocument(admin_db.Model):
+    __tablename__ = "pharmacist_documents"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    pharmacist_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("pharmacists.id"), nullable=False)
+    document_type = admin_db.Column(admin_db.String(100), nullable=False)
+    filename = admin_db.Column(admin_db.String(300), nullable=False)
+    file_path = admin_db.Column(admin_db.String(500), nullable=False)
+    expiry_date = admin_db.Column(admin_db.Date, nullable=True)
+    verification_status = admin_db.Column(admin_db.String(20), default="pending", nullable=False)
+    ai_status = admin_db.Column(admin_db.String(30), default="pending_ai_review", nullable=False)
+    ai_flags = admin_db.Column(admin_db.Text, nullable=True)
+    verified_by = admin_db.Column(admin_db.Integer, nullable=True)
+    verified_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    uploaded_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+
+class MedicineProduct(admin_db.Model):
+    __tablename__ = "medicine_products"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    seller_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("pharmacy_companies.id"), nullable=False)
+    medicine_name = admin_db.Column(admin_db.String(180), nullable=False)
+    generic_name = admin_db.Column(admin_db.String(180), nullable=True)
+    active_ingredient = admin_db.Column(admin_db.String(180), nullable=True)
+    brand_name = admin_db.Column(admin_db.String(150), nullable=True)
+    manufacturer = admin_db.Column(admin_db.String(180), nullable=True)
+    strength = admin_db.Column(admin_db.String(100), nullable=True)
+    dosage_form = admin_db.Column(admin_db.String(60), nullable=True)
+    pack_size = admin_db.Column(admin_db.String(80), nullable=True)
+    price = admin_db.Column(admin_db.Numeric(10, 2), nullable=False)
+    stock = admin_db.Column(admin_db.Integer, default=0, nullable=False)
+    low_stock_threshold = admin_db.Column(admin_db.Integer, default=5, nullable=False)
+    manufacturing_date = admin_db.Column(admin_db.Date, nullable=True)
+    expiry_date = admin_db.Column(admin_db.Date, nullable=False)
+    batch_number = admin_db.Column(admin_db.String(100), nullable=True)
+    prescription_required = admin_db.Column(admin_db.Boolean, default=False, nullable=False)
+    product_information = admin_db.Column(admin_db.Text, nullable=True)
+    storage_information = admin_db.Column(admin_db.Text, nullable=True)
+    photo_path = admin_db.Column(admin_db.String(500), nullable=False, default="")
+    status = admin_db.Column(admin_db.String(30), default="pending", nullable=False)
+    safety_flag = admin_db.Column(admin_db.Text, nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+    updated_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+    order_items = admin_db.relationship("MedicineOrderItem", backref="product", lazy=True)
+    reports = admin_db.relationship("ProductReport", backref="product", lazy=True)
+    recalls = admin_db.relationship("Recall", backref="product", lazy=True)
+
+    @property
+    def is_expired(self):
+        return bool(self.expiry_date and self.expiry_date < datetime.utcnow().date())
+
+    @property
+    def can_order(self):
+        return self.status == "approved" and self.stock > 0 and not self.is_expired and not self.recalls
+
+    @property
+    def availability_label(self):
+        if self.is_expired or self.status == "expired":
+            return "Expired"
+        if self.status == "recalled" or self.recalls:
+            return "Recalled"
+        if self.stock <= 0:
+            return "Out of stock"
+        if self.stock <= self.low_stock_threshold:
+            return "Low stock"
+        return "In stock"
+
+
+class MedicineOrder(admin_db.Model):
+    __tablename__ = "medicine_orders"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    order_number = admin_db.Column(admin_db.String(40), unique=True, nullable=False)
+    patient_id = admin_db.Column(admin_db.Integer, nullable=False)
+    seller_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("pharmacy_companies.id"), nullable=False)
+    prescription_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("prescriptions.id"), nullable=True)
+    prescription_submission_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("marketplace_prescriptions.id"), nullable=True)
+    order_status = admin_db.Column(admin_db.String(35), default="placed", nullable=False)
+    prescription_verification_status = admin_db.Column(admin_db.String(25), default="not_required", nullable=False)
+    total_amount = admin_db.Column(admin_db.Numeric(10, 2), nullable=False)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+    items = admin_db.relationship("MedicineOrderItem", backref="order", lazy=True, cascade="all, delete-orphan")
+    seller = admin_db.relationship("PharmacyCompany", backref=admin_db.backref("orders", lazy=True))
+    prescription = admin_db.relationship("Prescription", foreign_keys=[prescription_id])
+
+
+class MedicineOrderItem(admin_db.Model):
+    __tablename__ = "medicine_order_items"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    order_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("medicine_orders.id"), nullable=False)
+    product_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("medicine_products.id"), nullable=False)
+    quantity = admin_db.Column(admin_db.Integer, nullable=False)
+    price = admin_db.Column(admin_db.Numeric(10, 2), nullable=False)
+
+
+class MarketplacePrescription(admin_db.Model):
+    __tablename__ = "marketplace_prescriptions"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    patient_id = admin_db.Column(admin_db.Integer, nullable=False)
+    seller_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("pharmacy_companies.id"), nullable=False)
+    product_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("medicine_products.id"), nullable=False)
+    filename = admin_db.Column(admin_db.String(300), nullable=False)
+    file_path = admin_db.Column(admin_db.String(500), nullable=False)
+    verification_status = admin_db.Column(admin_db.String(25), default="pending", nullable=False)
+    pharmacist_note = admin_db.Column(admin_db.Text, nullable=True)
+    reviewed_by = admin_db.Column(admin_db.Integer, nullable=True)
+    reviewed_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+    orders = admin_db.relationship("MedicineOrder", backref="prescription_submission", lazy=True)
+
+
+class PrescriptionOrderProof(admin_db.Model):
+    """Minimal, order-scoped proof linking an authored prescription to a sale."""
+    __tablename__ = "prescription_order_proofs"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    prescription_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("prescriptions.id"), nullable=False)
+    patient_id = admin_db.Column(admin_db.Integer, nullable=False)
+    seller_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("pharmacy_companies.id"), nullable=False)
+    product_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("medicine_products.id"), nullable=False)
+    order_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("medicine_orders.id"), nullable=False, unique=True)
+    prescription_reference = admin_db.Column(admin_db.String(40), nullable=False)
+    submitted_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow, nullable=False)
+    prescription = admin_db.relationship("Prescription")
+    order = admin_db.relationship("MedicineOrder", backref=admin_db.backref("authored_prescription_proof", uselist=False))
+
+
+class ProductReport(admin_db.Model):
+    __tablename__ = "product_reports"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    product_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("medicine_products.id"), nullable=False)
+    reported_by = admin_db.Column(admin_db.Integer, nullable=False)
+    reason = admin_db.Column(admin_db.String(100), nullable=False)
+    description = admin_db.Column(admin_db.Text, nullable=True)
+    status = admin_db.Column(admin_db.String(20), default="open", nullable=False)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+    resolved_at = admin_db.Column(admin_db.DateTime, nullable=True)
+
+
+class Recall(admin_db.Model):
+    __tablename__ = "medicine_recalls"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    product_id = admin_db.Column(admin_db.Integer, admin_db.ForeignKey("medicine_products.id"), nullable=False)
+    batch_number = admin_db.Column(admin_db.String(100), nullable=True)
+    reason = admin_db.Column(admin_db.Text, nullable=False)
+    status = admin_db.Column(admin_db.String(20), default="active", nullable=False)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+
+
+class MarketplaceAuditLog(admin_db.Model):
+    __tablename__ = "marketplace_audit_logs"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    action = admin_db.Column(admin_db.String(100), nullable=False)
+    admin_id = admin_db.Column(admin_db.Integer, nullable=True)
+    object_type = admin_db.Column(admin_db.String(50), nullable=False)
+    object_id = admin_db.Column(admin_db.Integer, nullable=False)
+    reason = admin_db.Column(admin_db.Text, nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
 
 
 # ─── Slot helpers ─────────────────────────────────────────────────────────────
@@ -640,14 +1086,50 @@ def migrate_db():
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS emergency_contact_name VARCHAR(100)",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS emergency_contact_relationship VARCHAR(60)",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS emergency_contact_number VARCHAR(20)",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMP",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_method VARCHAR(30) DEFAULT 'self_registered'",
+        "ALTER TABLE medicine_orders ADD COLUMN IF NOT EXISTS prescription_id INTEGER REFERENCES prescriptions(id)",
+        "ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_key",
+        "ALTER TABLE doctors DROP CONSTRAINT IF EXISTS doctors_email_key",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS username VARCHAR(120)",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMP",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS verification_method VARCHAR(30) DEFAULT 'self_registered'",
+        "ALTER TABLE doctor_documents ADD COLUMN IF NOT EXISTS verification_status VARCHAR(30) DEFAULT 'pending'",
+        "ALTER TABLE doctor_documents ADD COLUMN IF NOT EXISTS ai_status VARCHAR(30) DEFAULT 'pending_ai_review'",
+        "ALTER TABLE doctor_documents ADD COLUMN IF NOT EXISTS ai_flags TEXT",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS ai_verification_status VARCHAR(30) DEFAULT 'pending'",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS ai_verification_note TEXT",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS verification_completed_at TIMESTAMP",
+        "ALTER TABLE pharmacy_companies DROP CONSTRAINT IF EXISTS pharmacy_companies_email_key",
+        "ALTER TABLE pharmacy_companies ADD COLUMN IF NOT EXISTS username VARCHAR(120)",
+        "ALTER TABLE pharmacy_companies ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE pharmacy_companies ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMP",
+        "ALTER TABLE pharmacy_companies ADD COLUMN IF NOT EXISTS verification_method VARCHAR(30) DEFAULT 'self_registered'",
+        "ALTER TABLE pharmacy_companies ADD COLUMN IF NOT EXISTS ai_verification_status VARCHAR(30) DEFAULT 'pending'",
+        "ALTER TABLE pharmacy_documents ADD COLUMN IF NOT EXISTS ai_status VARCHAR(30) DEFAULT 'pending_ai_review'",
+        "ALTER TABLE pharmacy_documents ADD COLUMN IF NOT EXISTS ai_flags TEXT",
+        "ALTER TABLE pharmacist_documents ADD COLUMN IF NOT EXISTS ai_status VARCHAR(30) DEFAULT 'pending_ai_review'",
+        "ALTER TABLE pharmacist_documents ADD COLUMN IF NOT EXISTS ai_flags TEXT",
+        "ALTER TABLE document_verifications ADD COLUMN IF NOT EXISTS admin_note TEXT",
+        "ALTER TABLE document_verifications ADD COLUMN IF NOT EXISTS email_sent BOOLEAN DEFAULT FALSE",
+        "ALTER TABLE document_verifications ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW()",
+        "ALTER TABLE medicine_products ADD COLUMN IF NOT EXISTS photo_path VARCHAR(500) DEFAULT ''",
         # Backfill reg_number for users registered before this migration
         "UPDATE users SET reg_number = 'MED' || LPAD(id::text, 6, '0') WHERE reg_number IS NULL",
+        "UPDATE users SET email_verified = TRUE, email_verified_at = COALESCE(email_verified_at, created_at), verification_method = COALESCE(verification_method, 'legacy') WHERE email_verified IS NULL",
+        "UPDATE doctors SET email_verified = TRUE, email_verified_at = COALESCE(email_verified_at, created_at), verification_method = COALESCE(verification_method, 'legacy') WHERE email_verified IS NULL",
+        "UPDATE pharmacy_companies SET email_verified = TRUE, email_verified_at = COALESCE(email_verified_at, created_at), verification_method = COALESCE(verification_method, 'legacy') WHERE email_verified IS NULL",
     ]
     for sql in migrations:
         try:
             cur.execute(sql)
         except Exception as e:
             print(f"Migration warning: {e}")
+            # Keep one unavailable legacy table from aborting every later,
+            # independent migration in PostgreSQL's current transaction.
+            conn.rollback()
     conn.commit()
     cur.close()
     conn.close()
@@ -683,6 +1165,50 @@ def get_db():
         port="5432",
         sslmode="require"
     )
+
+
+def _username_exists_globally(username):
+    """Return whether a username is already used by any account type.
+
+    Email intentionally has no uniqueness rule. Usernames are the shared
+    account identifier, so check every authentication/profile table before
+    inserting into one of the separate account tables.
+    """
+    normalized = (username or "").strip().lower()
+    if not normalized:
+        return False
+
+    conn = get_db()
+    cur = conn.cursor()
+    try:
+        cur.execute(
+            "SELECT 1 FROM users WHERE LOWER(username)=LOWER(%s) LIMIT 1",
+            (normalized,),
+        )
+        if cur.fetchone():
+            return True
+    finally:
+        cur.close()
+        conn.close()
+
+    for model in (Doctor, PharmacyCompany, AdminAccount, AdminAppUser):
+        if admin_db.session.query(model.id).filter(
+            admin_db.func.lower(model.username) == normalized
+        ).first():
+            return True
+
+    configured_admin_usernames = [
+        account.get("username")
+        for account in globals().get("ADMIN_PANEL_ACCOUNTS", [])
+    ]
+    configured_admin_usernames.extend(
+        globals().get("ADMIN_USERS", {}).keys()
+    )
+    return any(
+        configured and configured.strip().lower() == normalized
+        for configured in configured_admin_usernames
+    )
+
 
 def init_db():
     conn = get_db()
@@ -1080,6 +1606,14 @@ def index():
     return render_template("index.html")
 
 
+@app.route("/favicon.ico")
+def favicon():
+    return send_file(
+        os.path.join(app.static_folder, "images", "logo2.jpg"),
+        mimetype="image/jpeg",
+    )
+
+
 def _is_profile_complete(user_row):
     """Return True if all mandatory profile fields are filled."""
     if not user_row:
@@ -1177,6 +1711,10 @@ def signup():
                 flash(err, "danger")
             return redirect(url_for("signup"))
 
+        if _username_exists_globally(username):
+            flash("Username is already taken. Please choose another username.", "danger")
+            return redirect(url_for("signup"))
+
         # ── Hash password ────────────────────────────────────────────────────
         password_hash = generate_password_hash(password)
 
@@ -1203,7 +1741,9 @@ def signup():
                 (f"MED{new_id:06d}", new_id)
             )
             conn.commit()
-            flash("Account created successfully! Please sign in.", "success")
+            _send_verification("user", new_id, email, "registration")
+            admin_db.session.commit()
+            flash("Account created. Please verify your email before signing in.", "success")
             return redirect(url_for("signin"))
 
         except Exception as e:
@@ -1259,6 +1799,11 @@ def signin():
             return redirect(url_for("signin"))
 
         if user and check_password_hash(user["password_hash"], password):
+            if not user.get("email_verified"):
+                flash("Please verify your email before signing in. You can request a new link below.", "warning")
+                session["pending_verification_type"] = "user"
+                session["pending_verification_id"] = user["id"]
+                return redirect(url_for("resend_verification"))
             session.clear()
             session["user_id"] = user["id"]
             session["username"] = user["username"]
@@ -1274,6 +1819,173 @@ def signin():
     session["captcha_answer"] = a + b
     session["captcha_question"] = f"{a} + {b}"
     return render_template("signin.html", captcha=session["captcha_question"])
+
+
+@app.route("/verify-email/<token>")
+def verify_email(token):
+    record = admin_db.session.query(AccountToken).filter_by(
+        token_hash=_token_digest(token), purpose="registration", used_at=None
+    ).first()
+    if not record or record.expires_at < datetime.utcnow():
+        flash("This verification link is invalid or has expired.", "danger")
+        return redirect(url_for("signin"))
+    _set_email_verified(record.owner_type, record.owner_id, "self_registered")
+    record.used_at = datetime.utcnow()
+    admin_db.session.commit()
+    flash("Email Verified. You can now continue to your Medicare account.", "success")
+    return redirect({
+        "doctor": "doctor_login", "seller": "seller_login", "user": "signin"
+    }.get(record.owner_type, "signin"))
+
+
+@app.route("/resend-verification", methods=["GET", "POST"])
+def resend_verification():
+    if request.method == "POST":
+        owner_type = request.form.get("owner_type", "").strip()
+        owner_id = request.form.get("owner_id", type=int)
+        email = request.form.get("email", "").strip().lower()
+        account = _account_for_type(owner_type, owner_id) if owner_type and owner_id else None
+        if account and _email_is_verified(owner_type, account):
+            flash("This email is already verified.", "info")
+            return redirect(url_for("signin"))
+        if account and email and _account_email(owner_type, account).lower() == email:
+            recent = admin_db.session.query(AccountToken).filter(
+                AccountToken.owner_type == owner_type,
+                AccountToken.owner_id == owner_id,
+                AccountToken.purpose == "registration",
+                AccountToken.created_at >= datetime.utcnow() - timedelta(minutes=10),
+            ).first()
+            if recent:
+                flash("Please wait a few minutes before requesting another verification email.", "warning")
+            else:
+                _send_verification(owner_type, owner_id, email, "registration")
+                admin_db.session.commit()
+                flash("If the account is eligible, a verification email has been sent.", "success")
+        else:
+            flash("If the account is eligible, a verification email has been sent.", "success")
+        return redirect(url_for("resend_verification"))
+    return render_template(
+        "resend_verification.html",
+        owner_type=request.args.get("owner_type", session.get("pending_verification_type", "user")),
+        owner_id=request.args.get("owner_id", session.get("pending_verification_id", "")),
+    )
+
+
+def _change_email_for_session(owner_type, owner_id, new_email):
+    new_email = new_email.strip().lower()
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", new_email):
+        return "Enter a valid email address."
+    account = _account_for_type(owner_type, owner_id)
+    if not account:
+        return "Account not found."
+    old_email = _account_email(owner_type, account)
+    admin_db.session.query(PendingEmailChange).filter_by(
+        owner_type=owner_type, owner_id=owner_id, verified_at=None
+    ).delete(synchronize_session=False)
+    raw = _issue_account_token(owner_type, owner_id, new_email, "email_change", new_email=new_email)
+    admin_db.session.add(PendingEmailChange(
+        owner_type=owner_type, owner_id=owner_id, old_email=old_email,
+        new_email=new_email, token_hash=_token_digest(raw),
+        expires_at=datetime.utcnow() + timedelta(minutes=60),
+    ))
+    link = _verification_link(raw, "email_change")
+    _send_account_email(
+        new_email, "Verify your new Medicare email", "email_change",
+        f'<p>Confirm this email change for your Medicare account.</p><p><a href="{link}">Verify Email</a></p>',
+        f"Verify Email: {link}",
+    )
+    return None
+
+
+@app.route("/verify-email-change/<token>")
+def verify_email_change(token):
+    token_hash = _token_digest(token)
+    record = admin_db.session.query(AccountToken).filter_by(
+        token_hash=token_hash, purpose="email_change", used_at=None
+    ).first()
+    pending = admin_db.session.query(PendingEmailChange).filter_by(token_hash=token_hash, verified_at=None).first()
+    if not record or not pending or record.expires_at < datetime.utcnow() or pending.expires_at < datetime.utcnow():
+        flash("This email-change link is invalid or has expired. Your old email remains active.", "danger")
+        return redirect(url_for("index"))
+    _set_email_verified(record.owner_type, record.owner_id, "self_registered", pending.new_email)
+    pending.verified_at = datetime.utcnow()
+    record.used_at = datetime.utcnow()
+    admin_db.session.commit()
+    flash("Email changed and verified successfully.", "success")
+    return redirect(url_for({
+        "doctor": "doctor_login", "seller": "seller_login", "user": "signin"
+    }.get(record.owner_type, "signin")))
+
+
+@app.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+        username = request.form.get("username", "").strip()
+        account_type = request.form.get("account_type", "").strip() or None
+        owner_type, account = (
+            _find_account_by_username_and_email(username, email, account_type)
+            if email and username else (None, None)
+        )
+        if account:
+            owner_id = account["id"] if owner_type == "user" else account.id
+            raw = _issue_account_token(owner_type, owner_id, email, "password_reset", minutes=30)
+            link = url_for("reset_password", token=raw, _external=True)
+            _send_account_email(
+                email, "Reset your Medicare password", "password_reset",
+                f'<p>Use the secure button below to choose a new password.</p><p><a href="{link}">Reset Password</a></p><p>This link expires in 30 minutes and can only be used once.</p>',
+                f"Reset Password: {link}",
+            )
+            admin_db.session.commit()
+        flash("If an account exists for this email, a password reset link has been sent.", "success")
+        return redirect(url_for("forgot_password"))
+    return render_template("forgot_password.html")
+
+
+@app.route("/reset-password/<token>", methods=["GET", "POST"])
+def reset_password(token):
+    record = admin_db.session.query(AccountToken).filter_by(
+        token_hash=_token_digest(token), purpose="password_reset", used_at=None
+    ).first()
+    if not record or record.expires_at < datetime.utcnow():
+        flash("This password reset link is invalid or has expired.", "danger")
+        return redirect(url_for("forgot_password"))
+    if request.method == "POST":
+        password = request.form.get("password", "")
+        confirm = request.form.get("confirm_password", "")
+        if len(password) < 8 or password != confirm:
+            flash("Passwords must match and be at least 8 characters.", "danger")
+            return render_template("reset_password.html", token=token)
+        account = _account_for_type(record.owner_type, record.owner_id)
+        if not account:
+            flash("This password reset link is no longer valid.", "danger")
+            return redirect(url_for("forgot_password"))
+        hashed = generate_password_hash(password) if record.owner_type == "user" else _bcrypt.hashpw(password.encode(), _bcrypt.gensalt()).decode()
+        if record.owner_type == "user":
+            conn = get_db(); cur = conn.cursor()
+            cur.execute("UPDATE users SET password_hash=%s WHERE id=%s", (hashed, record.owner_id))
+            conn.commit(); cur.close(); conn.close()
+        else:
+            account.password_hash = hashed
+        record.used_at = datetime.utcnow()
+        admin_db.session.commit()
+        flash("Password changed successfully. Please sign in.", "success")
+        return redirect({"doctor": "doctor_login", "seller": "seller_login", "admin": "admin_login"}.get(record.owner_type, "signin"))
+    return render_template("reset_password.html", token=token)
+
+
+@app.route("/profile/change-email", methods=["GET", "POST"])
+@login_required
+def user_change_email():
+    if request.method == "POST":
+        error = _change_email_for_session("user", session["user_id"], request.form.get("new_email", ""))
+        if error:
+            flash(error, "danger")
+        else:
+            admin_db.session.commit()
+            flash("Verification sent. Your current email stays active until the new one is verified.", "success")
+            return redirect(url_for("patient_profile"))
+    return render_template("change_email.html", account_type="user")
 
 
 @app.route("/logout")
@@ -3005,6 +3717,126 @@ def admin_webauthn_remove():
 
 # ── Superadmin panel ───────────────────────────────────────────────────────────
 
+@app.route("/admin/accounts/create", methods=["GET", "POST"])
+@admin_panel_login_required
+def admin_create_account():
+    if request.method == "POST":
+        account_type = request.form.get("profile_type", "user").strip()
+        email = request.form.get("email", "").strip().lower()
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+        if (
+            account_type not in ("user", "doctor", "seller")
+            or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", email)
+            or not username
+            or len(password) < 8
+        ):
+            flash("Please complete all required fields.", "error")
+            return render_template("admin/create_account.html", form=request.form)
+        if _username_exists_globally(username):
+            flash("Username is already taken. Please choose another username.", "error")
+            return render_template("admin/create_account.html", form=request.form)
+        created = None
+        try:
+            if account_type == "user":
+                conn = get_db(); cur = conn.cursor()
+                cur.execute(
+                    """INSERT INTO users (username, full_name, email, password_hash, email_verified,
+                       email_verified_at, verification_method) VALUES (%s,%s,%s,%s,TRUE,NOW(),'admin_created') RETURNING id""",
+                    (username, request.form.get("full_name", "").strip() or username,
+                     email, generate_password_hash(password)),
+                )
+                account_id = cur.fetchone()[0]
+                cur.execute("UPDATE users SET reg_number='MED' || LPAD(id::text,6,'0') WHERE id=%s", (account_id,))
+                conn.commit(); cur.close(); conn.close()
+                created = account_id
+            elif account_type == "doctor":
+                required = ["full_name", "registration_number", "qualification", "specialization",
+                            "hospital_name", "phone", "address", "state", "district", "city"]
+                if not all(request.form.get(field, "").strip() for field in required):
+                    flash("Complete the doctor professional fields before creating the account.", "error")
+                    return render_template("admin/create_account.html", form=request.form)
+                created_obj = Doctor(
+                    full_name=request.form.get("full_name").strip(),
+                    username=username,
+                    registration_number=request.form.get("registration_number").strip(),
+                    qualification=request.form.get("qualification").strip(),
+                    specialization=request.form.get("specialization").strip(),
+                    hospital_name=request.form.get("hospital_name").strip(),
+                    state=request.form.get("state").strip(), district=request.form.get("district").strip(),
+                    city=request.form.get("city").strip(), address=request.form.get("address").strip(),
+                    phone=request.form.get("phone").strip(), email=email,
+                    password_hash=_bcrypt.hashpw(password.encode(), _bcrypt.gensalt()).decode(),
+                    status="pending", email_verified=True, email_verified_at=datetime.utcnow(),
+                    verification_method="admin_created",
+                )
+                admin_db.session.add(created_obj); admin_db.session.flush(); created = created_obj.id
+            else:
+                required = ["company_name", "owner_name", "business_type", "address", "state", "district",
+                            "city", "pincode", "contact_number", "drug_license_number"]
+                if not all(request.form.get(field, "").strip() for field in required):
+                    flash("Complete the seller business and licence fields before creating the account.", "error")
+                    return render_template("admin/create_account.html", form=request.form)
+                created_obj = PharmacyCompany(
+                    company_name=request.form.get("company_name").strip(),
+                    username=username, business_type=request.form.get("business_type").strip(),
+                    owner_name=request.form.get("owner_name").strip(), address=request.form.get("address").strip(),
+                    state=request.form.get("state").strip(), district=request.form.get("district").strip(),
+                    city=request.form.get("city").strip(), pincode=request.form.get("pincode").strip(),
+                    contact_number=request.form.get("contact_number").strip(), email=email,
+                    drug_license_number=request.form.get("drug_license_number").strip(),
+                    drug_license_type=request.form.get("drug_license_type", "").strip() or None,
+                    license_authority=request.form.get("license_authority", "").strip() or None,
+                    license_expiry_date=_marketplace_date(request.form.get("license_expiry_date")),
+                    gst_number=request.form.get("gst_number", "").strip() or None,
+                    password_hash=_bcrypt.hashpw(password.encode(), _bcrypt.gensalt()).decode(),
+                    status="pending", email_verified=True, email_verified_at=datetime.utcnow(),
+                    verification_method="admin_created",
+                )
+                admin_db.session.add(created_obj); admin_db.session.flush(); created = created_obj.id
+            admin_db.session.add(AccountCreationAudit(
+                created_by_admin_id=session["admin_id"], account_type=account_type,
+                account_id=created, username=username, email=email,
+                creation_method="admin_created",
+            ))
+            admin_db.session.commit()
+            flash("Account created with verified email. Professional or seller review is still required.", "success")
+            return redirect(url_for("admin_create_account"))
+        except Exception as exc:
+            admin_db.session.rollback()
+            app.logger.warning("Admin account creation failed: %s", exc)
+            if "registration_number" in str(exc).lower() or "doctors_registration_number_key" in str(exc).lower():
+                flash("Medical registration number is already registered.", "error")
+            elif "username" in str(exc).lower() and "unique" in str(exc).lower():
+                flash("Username is already taken. Please choose another username.", "error")
+            else:
+                flash("Account could not be created. Please check the submitted fields and try again.", "error")
+    return render_template("admin/create_account.html", form={})
+
+
+@app.route("/admin/accounts/<account_type>/<int:account_id>/email", methods=["POST"])
+@admin_panel_login_required
+def admin_change_account_email(account_type, account_id):
+    if account_type not in ("user", "doctor", "seller"):
+        abort(404)
+    new_email = request.form.get("email", "").strip().lower()
+    if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", new_email):
+        flash("Enter a valid email address.", "error")
+        return redirect(request.referrer or url_for("admin_dashboard"))
+    account = _account_for_type(account_type, account_id)
+    if not account:
+        abort(404)
+    old_email = _account_email(account_type, account)
+    _set_email_verified(account_type, account_id, "admin_created", new_email)
+    admin_db.session.add(AccountAuditLog(
+        admin_id=session["admin_id"], action="admin_email_change", account_type=account_type,
+        account_id=account_id, old_value=old_email, new_value=new_email,
+    ))
+    admin_db.session.commit()
+    flash("Email changed and marked verified by admin.", "success")
+    return redirect(request.referrer or url_for("admin_dashboard"))
+
+
 @app.route("/admin/superadmin")
 @admin_superadmin_required
 def admin_superadmin_panel():
@@ -3201,6 +4033,133 @@ def admin_dashboard():
         labels=json.dumps(labels),
         top_keywords=top_keywords,
         category_counts=category_counts,
+    )
+
+
+@app.route("/admin/ai-verification")
+@admin_panel_login_required
+def admin_ai_verification():
+    status_filter = request.args.get("status", "").strip()
+    owner_filter = request.args.get("owner_type", "").strip()
+    search = request.args.get("search", "").strip()
+    query = admin_db.session.query(DocumentVerification).order_by(
+        DocumentVerification.created_at.desc()
+    )
+    if status_filter:
+        query = query.filter(
+            (DocumentVerification.ai_status == status_filter)
+            | (DocumentVerification.final_status == status_filter)
+        )
+    if owner_filter in ("doctor", "seller"):
+        query = query.filter_by(owner_type=owner_filter)
+    verifications = []
+    for verification in query.all():
+        owner = _verification_owner(verification)
+        if not owner:
+            continue
+        display = _owner_display(verification.owner_type, owner)
+        if search and search.lower() not in " ".join(
+            [display, getattr(owner, "email", ""), verification.document_type]
+        ).lower():
+            continue
+        verifications.append((verification, owner))
+    notifications = admin_db.session.query(AdminNotification).filter_by(
+        is_read=False
+    ).order_by(AdminNotification.created_at.desc()).limit(10).all()
+    return render_template(
+        "admin/ai_verification.html",
+        verifications=verifications,
+        notifications=notifications,
+        status_filter=status_filter,
+        owner_filter=owner_filter,
+        search=search,
+    )
+
+
+@app.route("/admin/ai-verification/<int:verification_id>")
+@admin_panel_login_required
+def admin_ai_verification_detail(verification_id):
+    verification = admin_db.session.get(DocumentVerification, verification_id)
+    owner = _verification_owner(verification) if verification else None
+    document = _verification_document(verification) if verification else None
+    if not verification or not owner or not document:
+        abort(404)
+    for notification in admin_db.session.query(AdminNotification).filter_by(
+        object_type="ai_verification", object_id=verification.id, is_read=False
+    ).all():
+        notification.is_read = True
+    admin_db.session.commit()
+    try:
+        extracted = json.loads(verification.extracted_information or "{}")
+    except (TypeError, ValueError):
+        extracted = {}
+    try:
+        flags = json.loads(verification.ai_flags or "[]")
+    except (TypeError, ValueError):
+        flags = []
+    audits = admin_db.session.query(DocumentVerificationAudit).filter_by(
+        verification_id=verification.id
+    ).order_by(DocumentVerificationAudit.created_at.desc()).all()
+    return render_template(
+        "admin/ai_verification_detail.html",
+        verification=verification,
+        owner=owner,
+        document=document,
+        extracted=extracted,
+        flags=flags,
+        audits=audits,
+        owner_type=verification.owner_type,
+    )
+
+
+@app.route("/admin/ai-verification/<int:verification_id>/action", methods=["POST"])
+@admin_panel_login_required
+def admin_ai_verification_action(verification_id):
+    verification = admin_db.session.get(DocumentVerification, verification_id)
+    if not verification:
+        abort(404)
+    action = request.form.get("action", "").strip()
+    note = request.form.get("admin_note", "").strip()
+    _apply_verification_decision(verification, action, note)
+    admin_db.session.commit()
+    flash(
+        {"approve": "Document approved. The account will be approved after all documents are approved.",
+         "reject": "Document rejected and the application requires attention.",
+         "reupload": "Re-upload requested and the applicant has been notified."}[action],
+        "success" if action == "approve" else "warning",
+    )
+    return redirect(url_for("admin_ai_verification_detail", verification_id=verification.id))
+
+
+@app.route("/admin/ai-verification/<int:verification_id>/retry", methods=["POST"])
+@admin_panel_login_required
+def admin_ai_verification_retry(verification_id):
+    verification = admin_db.session.get(DocumentVerification, verification_id)
+    if not verification:
+        abort(404)
+    verification.ai_status = "pending_ai_review"
+    verification.final_status = "pending_admin_review"
+    verification.verification_result = None
+    _set_document_status(_verification_document(verification), ai_status="pending_ai_review", flags=[])
+    admin_db.session.commit()
+    _queue_document_verification(verification.id)
+    flash("AI screening was queued again.", "success")
+    return redirect(url_for("admin_ai_verification_detail", verification_id=verification.id))
+
+
+@app.route("/admin/ai-verification/<int:verification_id>/document")
+@admin_panel_login_required
+def admin_ai_verification_document(verification_id):
+    verification = admin_db.session.get(DocumentVerification, verification_id)
+    document = _verification_document(verification) if verification else None
+    path = _document_absolute_path(document)
+    if not verification or not document or not path or not os.path.isfile(path):
+        abort(404)
+    return send_file(
+        path,
+        as_attachment=False,
+        download_name=secure_filename(document.filename),
+        mimetype=mimetypes.guess_type(document.filename)[0],
     )
 
 
@@ -3510,6 +4469,652 @@ def allowed_doc_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in app.config["ALLOWED_DOC_EXTENSIONS"]
 
 
+def _token_digest(raw_token):
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def _send_account_email(recipient, subject, purpose, html_body, text_body=None):
+    """Send through optional SMTP configuration and always record the outcome.
+
+    The application previously had no mail transport. This keeps local/dev
+    workflows observable without pretending delivery happened, while allowing
+    production to use SMTP_* environment configuration without code changes.
+    """
+    delivery = EmailDeliveryLog(
+        recipient=recipient, subject=subject, purpose=purpose, status="queued"
+    )
+    try:
+        host = os.environ.get("SMTP_HOST")
+        if not host:
+            app.logger.warning("Email not sent (SMTP_HOST not configured): %s -> %s", purpose, recipient)
+            delivery.status = "not_configured"
+            admin_db.session.add(delivery)
+            return False
+        message = EmailMessage()
+        message["Subject"] = subject
+        message["From"] = os.environ.get("SMTP_FROM", "no-reply@medicare.local")
+        message["To"] = recipient
+        message.set_content(text_body or "Please use the link in the HTML email.")
+        message.add_alternative(html_body, subtype="html")
+        port = int(os.environ.get("SMTP_PORT", "587"))
+        if os.environ.get("SMTP_USE_SSL", "").lower() in ("1", "true", "yes"):
+            with smtplib.SMTP_SSL(host, port, timeout=15) as smtp:
+                if os.environ.get("SMTP_USERNAME"):
+                    smtp.login(os.environ["SMTP_USERNAME"], os.environ.get("SMTP_PASSWORD", ""))
+                smtp.send_message(message)
+        else:
+            with smtplib.SMTP(host, port, timeout=15) as smtp:
+                if os.environ.get("SMTP_USE_TLS", "true").lower() not in ("0", "false", "no"):
+                    smtp.starttls()
+                if os.environ.get("SMTP_USERNAME"):
+                    smtp.login(os.environ["SMTP_USERNAME"], os.environ.get("SMTP_PASSWORD", ""))
+                smtp.send_message(message)
+        delivery.status = "sent"
+        admin_db.session.add(delivery)
+        return True
+    except Exception as exc:
+        delivery.status = "failed"
+        delivery.error = str(exc)[:1000]
+        admin_db.session.add(delivery)
+        app.logger.warning("Account email delivery failed for %s: %s", recipient, exc)
+        return False
+
+
+def _issue_account_token(owner_type, owner_id, email, purpose, new_email=None, minutes=60):
+    """Return the raw token once; only its digest is persisted."""
+    admin_db.session.query(AccountToken).filter_by(
+        owner_type=owner_type, owner_id=owner_id, purpose=purpose, used_at=None
+    ).delete(synchronize_session=False)
+    raw = secrets.token_urlsafe(48)
+    admin_db.session.add(AccountToken(
+        owner_type=owner_type, owner_id=owner_id, email=email.lower().strip(),
+        token_hash=_token_digest(raw), purpose=purpose, new_email=new_email,
+        expires_at=datetime.utcnow() + timedelta(minutes=minutes),
+    ))
+    return raw
+
+
+def _account_for_type(owner_type, owner_id):
+    if owner_type == "doctor":
+        return admin_db.session.get(Doctor, owner_id)
+    if owner_type == "seller":
+        return admin_db.session.get(PharmacyCompany, owner_id)
+    if owner_type == "admin":
+        return admin_db.session.get(AdminAccount, owner_id)
+    if owner_type == "user":
+        conn = get_db()
+        cur = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+        cur.execute("SELECT * FROM users WHERE id = %s", (owner_id,))
+        row = cur.fetchone()
+        cur.close()
+        conn.close()
+        return row
+    return None
+
+
+def _account_email(owner_type, account):
+    return account["email"] if owner_type == "user" else account.email
+
+
+def _verification_link(raw_token, purpose):
+    endpoint = "verify_email_change" if purpose == "email_change" else "verify_email"
+    return url_for(endpoint, token=raw_token, _external=True)
+
+
+def _send_verification(owner_type, owner_id, email, purpose="registration", new_email=None):
+    raw = _issue_account_token(owner_type, owner_id, new_email or email, purpose, new_email=new_email)
+    link = _verification_link(raw, purpose)
+    subject = "Verify your Medicare email" if purpose == "registration" else "Verify your new Medicare email"
+    body = (
+        "<p>Use the secure button below to continue your Medicare account workflow.</p>"
+        f'<p><a href="{link}" style="display:inline-block;padding:12px 18px;background:#2563eb;color:white;border-radius:8px;text-decoration:none">Verify Email</a></p>'
+        "<p>This link expires in 60 minutes and can only be used once.</p>"
+    )
+    _send_account_email(email, subject, purpose, body, f"Verify Email: {link}")
+    return link
+
+
+def _set_email_verified(owner_type, owner_id, method="self_registered", email=None):
+    now = datetime.utcnow()
+    if owner_type == "user":
+        conn = get_db()
+        cur = conn.cursor()
+        if email is None:
+            cur.execute("UPDATE users SET email_verified=TRUE, email_verified_at=%s, verification_method=%s WHERE id=%s", (now, method, owner_id))
+        else:
+            cur.execute("UPDATE users SET email=%s, email_verified=TRUE, email_verified_at=%s, verification_method=%s WHERE id=%s", (email, now, method, owner_id))
+        conn.commit()
+        cur.close()
+        conn.close()
+        return
+    account = _account_for_type(owner_type, owner_id)
+    if account:
+        if email is not None:
+            account.email = email
+        account.email_verified = True
+        account.email_verified_at = now
+        account.verification_method = method
+
+
+def _email_is_verified(owner_type, account):
+    if owner_type == "user":
+        return bool(account and account.get("email_verified"))
+    return bool(account and account.email_verified)
+
+
+def _account_identifier(account_type, account):
+    if account_type == "user":
+        return account["username"]
+    return getattr(account, "username", None) or account.email
+
+
+def _find_account_by_email(email):
+    email = email.strip().lower()
+    conn = get_db()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+    cur.execute("SELECT * FROM users WHERE LOWER(email)=LOWER(%s)", (email,))
+    user = cur.fetchone()
+    cur.close()
+    conn.close()
+    if user:
+        return "user", user
+    doctor = admin_db.session.query(Doctor).filter(admin_db.func.lower(Doctor.email) == email).first()
+    if doctor:
+        return "doctor", doctor
+    seller = admin_db.session.query(PharmacyCompany).filter(admin_db.func.lower(PharmacyCompany.email) == email).first()
+    if seller:
+        return "seller", seller
+    admin = admin_db.session.query(AdminAccount).filter(admin_db.func.lower(AdminAccount.username) == email).first()
+    return ("admin", admin) if admin else (None, None)
+
+
+def _find_account_by_username_and_email(username, email, account_type=None):
+    """Resolve exactly one app account for password reset.
+
+    Email is reusable, so it cannot identify an account by itself. A username
+    plus matching email is required. If legacy data contains the same
+    username in multiple account tables and no account type was selected,
+    return no target rather than resetting an arbitrary account.
+    """
+    username = (username or "").strip().lower()
+    email = (email or "").strip().lower()
+    allowed_types = {"user", "doctor", "seller"}
+    if not username or not email:
+        return None, None
+    if account_type and account_type not in allowed_types:
+        return None, None
+
+    candidates = []
+    requested_types = [account_type] if account_type else ["user", "doctor", "seller"]
+
+    if "user" in requested_types:
+        conn = get_db()
+        cur = conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+        try:
+            cur.execute(
+                """SELECT * FROM users
+                   WHERE LOWER(username)=LOWER(%s) AND LOWER(email)=LOWER(%s)""",
+                (username, email),
+            )
+            candidates.extend(("user", row) for row in cur.fetchall())
+        finally:
+            cur.close()
+            conn.close()
+
+    if "doctor" in requested_types:
+        doctor = admin_db.session.query(Doctor).filter(
+            admin_db.func.lower(Doctor.username) == username,
+            admin_db.func.lower(Doctor.email) == email,
+        ).all()
+        candidates.extend(("doctor", row) for row in doctor)
+
+    if "seller" in requested_types:
+        sellers = admin_db.session.query(PharmacyCompany).filter(
+            admin_db.func.lower(PharmacyCompany.username) == username,
+            admin_db.func.lower(PharmacyCompany.email) == email,
+        ).all()
+        candidates.extend(("seller", row) for row in sellers)
+
+    return candidates[0] if len(candidates) == 1 else (None, None)
+
+
+def _admin_notification(title, message, object_type=None, object_id=None):
+    admin_db.session.add(AdminNotification(
+        title=title, message=message, object_type=object_type, object_id=object_id
+    ))
+
+
+_VERIFICATION_JOBS = set()
+_VERIFICATION_JOBS_LOCK = threading.Lock()
+
+
+def _verification_document(verification):
+    if verification.owner_type == "doctor":
+        return admin_db.session.get(DoctorDocument, verification.document_id)
+    if verification.document_type.lower().startswith("pharmacist"):
+        return admin_db.session.get(PharmacistDocument, verification.document_id)
+    if verification.owner_type == "seller":
+        return admin_db.session.get(PharmacyDocument, verification.document_id)
+    return None
+
+
+def _verification_owner(verification):
+    if verification.owner_type == "doctor":
+        return admin_db.session.get(Doctor, verification.owner_id)
+    return admin_db.session.get(PharmacyCompany, verification.owner_id)
+
+
+def _set_document_status(document, ai_status=None, final_status=None, flags=None):
+    if not document:
+        return
+    if ai_status is not None:
+        document.ai_status = ai_status
+    if flags is not None:
+        document.ai_flags = json.dumps(flags)
+    if final_status in ("admin_approved", "admin_rejected", "reupload_required"):
+        document.verification_status = {
+            "admin_approved": "verified",
+            "admin_rejected": "rejected",
+            "reupload_required": "reupload_required",
+        }[final_status]
+    elif ai_status in ("pending_ai_review", "ai_processing", "ai_failed"):
+        document.verification_status = ai_status
+    elif ai_status in ("ai_passed", "ai_flagged"):
+        document.verification_status = ai_status
+
+
+def _screen_document_file(file_path, document_type, profile_text=""):
+    """Read document bytes and perform conservative, explainable screening.
+
+    This intentionally reports an AI screening assessment, not legal authenticity.
+    It works without an external AI credential and leaves the final decision to an
+    authorized administrator.
+    """
+    flags = []
+    extracted = {
+        "filename": os.path.basename(file_path or ""),
+        "document_type": document_type,
+        "analysis_method": "local_document_consistency_screening",
+        "mime_type": mimetypes.guess_type(file_path or "")[0] or "application/octet-stream",
+    }
+    if not file_path or not os.path.isfile(file_path):
+        flags.append("Document file is unavailable.")
+        return extracted, flags
+
+    size = os.path.getsize(file_path)
+    extracted["size_bytes"] = size
+    if size < 128:
+        flags.append("Document appears unreadable or empty.")
+    if size > app.config["MAX_CONTENT_LENGTH"]:
+        flags.append("Document exceeds the safe upload size.")
+
+    extension = os.path.splitext(file_path)[1].lower()
+    sample = b""
+    try:
+        with open(file_path, "rb") as handle:
+            sample = handle.read(512 * 1024)
+        if extension == ".pdf":
+            if not sample.startswith(b"%PDF-"):
+                flags.append("The uploaded PDF signature is invalid.")
+            else:
+                # Some PDFs contain searchable text. Extract only obvious,
+                # non-sensitive matches for the admin assessment.
+                text = sample.decode("latin-1", errors="ignore")
+                dates = re.findall(r"\b(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}\b", text)
+                numbers = re.findall(r"\b[A-Z]{1,8}[-/]?\d{4,12}\b", text, flags=re.IGNORECASE)
+                extracted["text_dates"] = dates[:10]
+                extracted["text_identifiers"] = numbers[:10]
+        elif extension in {".jpg", ".jpeg", ".png", ".gif", ".webp"}:
+            try:
+                from PIL import Image
+                with Image.open(file_path) as image:
+                    image.verify()
+                    extracted["image_format"] = image.format
+                    extracted["image_dimensions"] = list(image.size)
+            except Exception:
+                flags.append("Document image is unreadable.")
+    except OSError:
+        flags.append("Document could not be read by the screening worker.")
+
+    # Only compare profile details when searchable text exists; lack of OCR text
+    # in a scanned image is not itself evidence of a mismatch.
+    text_blob = ""
+    try:
+        text_blob = sample.decode("latin-1", errors="ignore").lower()
+    except Exception:
+        pass
+    if len(text_blob) > 40 and profile_text:
+        expected_tokens = [p.lower() for p in re.split(r"\s+", profile_text) if len(p) >= 5]
+        if expected_tokens and not any(token in text_blob for token in expected_tokens):
+            flags.append("Applicant details were not found in searchable document text; admin review required.")
+    extracted["profile_reference"] = profile_text
+    return extracted, flags
+
+
+def _update_owner_ai_status(owner_type, owner_id):
+    records = admin_db.session.query(DocumentVerification).filter_by(
+        owner_type=owner_type, owner_id=owner_id
+    ).all()
+    if not records:
+        return
+    statuses = {record.ai_status for record in records}
+    if "ai_processing" in statuses:
+        status = "processing"
+    elif "pending_ai_review" in statuses:
+        status = "pending"
+    elif "ai_failed" in statuses:
+        status = "failed"
+    elif "ai_flagged" in statuses:
+        status = "flagged"
+    else:
+        status = "passed"
+    owner = _verification_owner(records[0])
+    if owner:
+        owner.ai_verification_status = status
+        if status in ("passed", "flagged", "failed"):
+            owner.verification_completed_at = datetime.utcnow()
+
+
+def _run_document_verification(verification_id):
+    with app.app_context():
+        verification = admin_db.session.get(DocumentVerification, verification_id)
+        if not verification:
+            return
+        document = _verification_document(verification)
+        owner = _verification_owner(verification)
+        verification.ai_status = "ai_processing"
+        verification.final_status = "pending_admin_review"
+        _set_document_status(document, ai_status="ai_processing")
+        _update_owner_ai_status(verification.owner_type, verification.owner_id)
+        admin_db.session.commit()
+        try:
+            profile = " ".join(
+                str(value) for value in (
+                    getattr(owner, "full_name", None),
+                    getattr(owner, "owner_name", None),
+                    getattr(owner, "company_name", None),
+                    getattr(owner, "registration_number", None),
+                    getattr(owner, "drug_license_number", None),
+                ) if value
+            )
+            extracted, flags = _screen_document_file(
+                document.file_path if document and verification.owner_type == "seller" and isinstance(document, PharmacistDocument)
+                else (os.path.join(app.static_folder, document.file_path) if document else ""),
+                verification.document_type,
+                profile,
+            )
+            verification.ai_status = "ai_flagged" if flags else "ai_passed"
+            verification.final_status = "requires_admin_review"
+            verification.extracted_information = json.dumps(extracted)
+            verification.ai_flags = json.dumps(flags)
+            verification.verification_result = (
+                "AI screening result — requires authorized administrative review. "
+                "This assessment does not determine legal authenticity."
+            )
+            _set_document_status(document, ai_status=verification.ai_status, flags=flags)
+            _update_owner_ai_status(verification.owner_type, verification.owner_id)
+            if flags:
+                _admin_notification(
+                    "AI Document Verification Alert",
+                    f"{verification.document_type} for "
+                    f"{getattr(owner, 'full_name', None) or getattr(owner, 'company_name', 'Applicant')} "
+                    + " ".join(flags),
+                    "ai_verification", verification.id,
+                )
+            admin_db.session.commit()
+        except Exception as exc:
+            admin_db.session.rollback()
+            verification = admin_db.session.get(DocumentVerification, verification_id)
+            if verification:
+                verification.ai_status = "ai_failed"
+                verification.final_status = "requires_admin_review"
+                verification.verification_result = (
+                    "AI screening could not complete. Manual administrative review is required."
+                )
+                verification.ai_flags = json.dumps(["Temporary screening failure; retry or review manually."])
+                _set_document_status(
+                    _verification_document(verification),
+                    ai_status="ai_failed",
+                    flags=["Temporary screening failure; retry or review manually."],
+                )
+                _update_owner_ai_status(verification.owner_type, verification.owner_id)
+                _admin_notification(
+                    "AI Document Verification Alert",
+                    f"Screening failed for verification #{verification.id}; manual review is required.",
+                    "ai_verification", verification.id,
+                )
+                admin_db.session.commit()
+            app.logger.warning("Document screening failed: %s", exc, exc_info=True)
+        finally:
+            with _VERIFICATION_JOBS_LOCK:
+                _VERIFICATION_JOBS.discard(verification_id)
+
+
+def _queue_document_verification(verification_id):
+    with _VERIFICATION_JOBS_LOCK:
+        if verification_id in _VERIFICATION_JOBS:
+            return
+        _VERIFICATION_JOBS.add(verification_id)
+    threading.Thread(
+        target=_run_document_verification,
+        args=(verification_id,),
+        name=f"medicare-ai-verification-{verification_id}",
+        daemon=True,
+    ).start()
+
+
+def _screen_document(owner_type, owner_id, document_id, document_type, file_path, profile_text=""):
+    """Create a pending record; the worker performs analysis after registration commits."""
+    verification = admin_db.session.query(DocumentVerification).filter_by(
+        owner_type=owner_type, owner_id=owner_id, document_id=document_id
+    ).order_by(DocumentVerification.id.desc()).first()
+    if not verification:
+        verification = DocumentVerification(
+            owner_type=owner_type, owner_id=owner_id, document_id=document_id,
+            document_type=document_type, ai_status="pending_ai_review",
+            extracted_information=json.dumps({
+                "filename": os.path.basename(file_path or ""),
+                "profile_reference": profile_text,
+            }),
+            ai_flags=json.dumps([]), final_status="pending_admin_review",
+        )
+        admin_db.session.add(verification)
+    return "pending_ai_review", []
+
+
+def _queue_owner_verifications(owner_type, owner_id):
+    records = admin_db.session.query(DocumentVerification).filter_by(
+        owner_type=owner_type, owner_id=owner_id
+    ).all()
+    for record in records:
+        if record.ai_status in ("pending_ai_review", "ai_failed"):
+            _queue_document_verification(record.id)
+
+
+def _registration_owner():
+    context = session.get("registration_verification") or {}
+    owner_type = context.get("owner_type")
+    owner_id = context.get("owner_id")
+    if owner_type not in ("doctor", "seller") or not isinstance(owner_id, int):
+        return None, None
+    owner = _account_for_type(owner_type, owner_id)
+    return owner_type, owner
+
+
+def _verification_status_payload(owner_type, owner):
+    records = admin_db.session.query(DocumentVerification).filter_by(
+        owner_type=owner_type, owner_id=owner.id
+    ).order_by(DocumentVerification.created_at.asc()).all()
+    statuses = {record.ai_status for record in records}
+    if getattr(owner, "status", None) == "approved":
+        overall = "admin_approved"
+    elif getattr(owner, "status", None) == "rejected":
+        overall = "admin_rejected"
+    elif "ai_processing" in statuses:
+        overall = "ai_processing"
+    elif "pending_ai_review" in statuses:
+        overall = "pending_ai_review"
+    elif "ai_failed" in statuses:
+        overall = "ai_failed"
+    elif "ai_flagged" in statuses:
+        overall = "requires_admin_review"
+    else:
+        overall = "requires_admin_review" if records else "pending_ai_review"
+    return {
+        "overall_status": overall,
+        "account_status": getattr(owner, "status", "pending"),
+        "ai_status": getattr(owner, "ai_verification_status", "pending"),
+        "records": [
+            {
+                "id": record.id,
+                "document_type": record.document_type,
+                "ai_status": record.ai_status,
+                "final_status": record.final_status,
+                "flags": json.loads(record.ai_flags or "[]"),
+            }
+            for record in records
+        ],
+    }
+
+
+@app.route("/verification/status")
+def verification_status():
+    owner_type, owner = _registration_owner()
+    if not owner:
+        flash("Your registration status is no longer available in this session.", "warning")
+        return redirect(url_for("index"))
+    payload = _verification_status_payload(owner_type, owner)
+    return render_template(
+        "verification_status.html",
+        owner_type=owner_type,
+        owner=owner,
+        payload=payload,
+    )
+
+
+@app.route("/verification/status/data")
+def verification_status_data():
+    owner_type, owner = _registration_owner()
+    if not owner:
+        return jsonify({"error": "Verification session expired."}), 403
+    return jsonify(_verification_status_payload(owner_type, owner))
+
+
+def _document_absolute_path(document):
+    if not document:
+        return None
+    raw_path = document.file_path
+    path = raw_path if os.path.isabs(raw_path) else os.path.join(app.static_folder, raw_path)
+    path = os.path.abspath(path)
+    allowed_roots = (
+        os.path.abspath(app.config["DOCS_FOLDER"]),
+        os.path.abspath(app.config["PHARMACY_DOCS_FOLDER"]),
+    )
+    return path if any(path == root or path.startswith(root + os.sep) for root in allowed_roots) else None
+
+
+def _owner_display(owner_type, owner):
+    return owner.full_name if owner_type == "doctor" else owner.company_name
+
+
+def _send_verification_decision_email(owner_type, owner, decision, note=""):
+    name = _owner_display(owner_type, owner)
+    account_label = "Doctor" if owner_type == "doctor" else "Seller"
+    if decision == "approved":
+        subject = f"Your Medicare {account_label} Account Has Been Approved"
+        heading = "Account Approved ✓"
+        message = f"Your Medicare {account_label.lower()} account has been approved."
+    elif decision == "reupload_required":
+        subject = "Please Re-upload Your Documents"
+        heading = "Please Re-upload Your Documents"
+        message = "Please review the administrator's note and upload replacement documents."
+    else:
+        subject = "Your Medicare Application Requires Attention"
+        heading = "Your Medicare Application Requires Attention"
+        message = "Your application was not approved at this time. Please contact Medicare support."
+    note_html = f"<p><strong>Administrator note:</strong> {note}</p>" if note else ""
+    return _send_account_email(
+        owner.email,
+        subject,
+        f"ai_verification_{decision}",
+        f"<h2>{heading}</h2><p>Hello {name},</p><p>{message}</p>{note_html}",
+        f"{heading}\n\nHello {name},\n\n{message}\n{('Administrator note: ' + note) if note else ''}",
+    )
+
+
+def _apply_verification_decision(verification, action, note=""):
+    """Apply one admin decision and approve the account only when all documents pass."""
+    if action not in ("approve", "reject", "reupload"):
+        abort(404)
+    owner = _verification_owner(verification)
+    document = _verification_document(verification)
+    if not owner or not document:
+        abort(404)
+    new_status = {
+        "approve": "admin_approved",
+        "reject": "admin_rejected",
+        "reupload": "reupload_required",
+    }[action]
+    previous_status = verification.final_status
+    verification.final_status = new_status
+    verification.reviewed_by = session["admin_id"]
+    verification.reviewed_at = datetime.utcnow()
+    verification.admin_note = note or None
+    _set_document_status(document, final_status=new_status)
+    admin_db.session.add(DocumentVerificationAudit(
+        verification_id=verification.id,
+        applicant_id=owner.id,
+        account_type=verification.owner_type,
+        document_id=verification.document_id,
+        admin_id=session["admin_id"],
+        previous_status=previous_status,
+        new_status=new_status,
+        action=action,
+        admin_note=note or None,
+    ))
+
+    records = admin_db.session.query(DocumentVerification).filter_by(
+        owner_type=verification.owner_type, owner_id=verification.owner_id
+    ).all()
+    old_owner_status = owner.status
+    if action == "reject":
+        owner.status = "rejected"
+        if verification.owner_type == "seller":
+            owner.review_note = note or None
+        else:
+            owner.ai_verification_note = note or None
+    elif action == "reupload":
+        owner.status = "pending"
+        if verification.owner_type == "seller":
+            owner.review_note = note or None
+        else:
+            owner.ai_verification_note = note or None
+    elif records and all(
+        record.final_status == "admin_approved" for record in records
+    ):
+        owner.status = "approved"
+        if verification.owner_type == "seller":
+            owner.verified_at = datetime.utcnow()
+            owner.verified_by = session["admin_id"]
+        else:
+            owner.verification_completed_at = datetime.utcnow()
+
+    decision = None
+    if owner.status == "approved" and old_owner_status != "approved":
+        decision = "approved"
+    elif owner.status == "rejected" and old_owner_status != "rejected":
+        decision = "rejected"
+    elif action == "reupload":
+        decision = "reupload_required"
+    if decision:
+        _send_verification_decision_email(
+            verification.owner_type, owner, decision, note
+        )
+        for record in records:
+            record.email_sent = True
+    return decision
+
+
 def add_notification(recipient_type, recipient_id, message, appointment_id=None, notif_type=None):
     """Helper to create a notification."""
     n = Notification(
@@ -3585,6 +5190,7 @@ def doctor_signup():
         address = request.form.get("address", "").strip()
         phone = request.form.get("phone", "").strip()
         email = request.form.get("email", "").strip()
+        username = request.form.get("username", "").strip()
         experience_years = request.form.get("experience_years", "0").strip()
         consultation_fee = request.form.get("consultation_fee", "0").strip()
         available_days = request.form.get("available_days", "").strip()
@@ -3599,7 +5205,8 @@ def doctor_signup():
 
         # Validation
         required = [full_name, registration_number, qualification, specialization,
-                    hospital_name, state, district, city, address, phone, email, password]
+                    hospital_name, state, district, city, address, phone, email,
+                    username, password]
         if not all(required):
             flash("All required fields must be filled.", "danger")
             return redirect(url_for("doctor_signup"))
@@ -3612,12 +5219,17 @@ def doctor_signup():
             flash("Password must be at least 6 characters.", "danger")
             return redirect(url_for("doctor_signup"))
 
-        # Check duplicate
+        if _username_exists_globally(username):
+            flash("Username is already taken. Please choose another username.", "danger")
+            return redirect(url_for("doctor_signup"))
+
+        # Email is reusable. The professional registration number remains
+        # unique for doctors.
         existing = admin_db.session.query(Doctor).filter(
-            (Doctor.email == email) | (Doctor.registration_number == registration_number)
+            Doctor.registration_number == registration_number
         ).first()
         if existing:
-            flash("A doctor with this email or registration number already exists.", "danger")
+            flash("Medical registration number is already registered.", "danger")
             return redirect(url_for("doctor_signup"))
 
         # Handle profile photo
@@ -3643,6 +5255,7 @@ def doctor_signup():
 
         doctor = Doctor(
             full_name=full_name,
+            username=username,
             registration_number=registration_number,
             qualification=qualification,
             specialization=specialization,
@@ -3660,6 +5273,8 @@ def doctor_signup():
             profile_photo=profile_photo_path,
             password_hash=pw_hash,
             status="pending",
+             email_verified=False,
+             verification_method="self_registered",
             dob=dob,
             upi_id=upi_id or None,
             bank_account_holder=bank_account_holder or None,
@@ -3689,13 +5304,25 @@ def doctor_signup():
                         file_path=f"uploads/doctor_docs/{safe_name}",
                     )
                     admin_db.session.add(doc)
+                    admin_db.session.flush()
+                    ai_status, flags = _screen_document(
+                        "doctor", doctor.id, doc.id, field_label,
+                        os.path.join(app.static_folder, doc.file_path),
+                        f"{registration_number} {full_name}",
+                    )
+                    doc.ai_status = ai_status
+                    doc.ai_flags = json.dumps(flags)
+                    doc.verification_status = ai_status
 
         # Generate auto slots from availability
         generate_auto_slots(doctor)
         admin_db.session.commit()
+        _queue_owner_verifications("doctor", doctor.id)
+        _send_verification("doctor", doctor.id, email, "registration")
+        admin_db.session.commit()
 
-        flash("Registration submitted! Your account is pending admin approval.", "success")
-        return redirect(url_for("doctor_login"))
+        session["registration_verification"] = {"owner_type": "doctor", "owner_id": doctor.id}
+        return redirect(url_for("verification_status"))
 
     return render_template("doctor_signup.html")
 
@@ -3705,22 +5332,32 @@ def doctor_signup():
 @app.route("/doctor/login", methods=["GET", "POST"])
 def doctor_login():
     if request.method == "POST":
-        email = request.form.get("email", "").strip()
+        identifier = request.form.get("identifier", request.form.get("email", "")).strip()
         password = request.form.get("password", "")
 
-        if not email or not password:
-            flash("Email and password are required.", "danger")
+        if not identifier or not password:
+            flash("Email/username and password are required.", "danger")
             return redirect(url_for("doctor_login"))
 
-        doctor = admin_db.session.query(Doctor).filter_by(email=email).first()
+        doctor = admin_db.session.query(Doctor).filter_by(username=identifier).first()
+        candidates = [doctor] if doctor else admin_db.session.query(Doctor).filter(
+            admin_db.func.lower(Doctor.email) == identifier.lower()
+        ).all()
 
-        if not doctor:
+        if not candidates:
             flash("No account found with that email.", "danger")
             return redirect(url_for("doctor_login"))
 
-        if not doctor.check_password(password):
+        doctor = next((candidate for candidate in candidates if candidate.check_password(password)), None)
+        if not doctor:
             flash("Invalid password.", "danger")
             return redirect(url_for("doctor_login"))
+
+        if not doctor.email_verified:
+            session["pending_verification_type"] = "doctor"
+            session["pending_verification_id"] = doctor.id
+            flash("Please verify your email before signing in.", "warning")
+            return redirect(url_for("resend_verification", owner_type="doctor", owner_id=doctor.id))
 
         if doctor.status == "pending":
             flash("Your account is pending admin approval. Please check back later.", "warning")
@@ -3738,6 +5375,20 @@ def doctor_login():
         return redirect(url_for("doctor_dashboard"))
 
     return render_template("doctor_login.html")
+
+
+@app.route("/doctor/profile/change-email", methods=["GET", "POST"])
+@doctor_login_required
+def doctor_change_email():
+    if request.method == "POST":
+        error = _change_email_for_session("doctor", session["doctor_id"], request.form.get("new_email", ""))
+        if error:
+            flash(error, "danger")
+        else:
+            admin_db.session.commit()
+            flash("Verification sent. Your current email stays active until the new one is verified.", "success")
+            return redirect(url_for("doctor_dashboard"))
+    return render_template("change_email.html", account_type="doctor")
 
 
 # ── Doctor Logout ──────────────────────────────────────────────────────────────
@@ -4331,7 +5982,19 @@ def admin_doctors():
 def admin_approve_doctor(doctor_id):
     doctor = admin_db.session.get(Doctor, doctor_id)
     if doctor:
+        records = admin_db.session.query(DocumentVerification).filter_by(
+            owner_type="doctor", owner_id=doctor.id
+        ).all()
+        if records and not all(record.final_status == "admin_approved" for record in records):
+            flash("Review every document in AI Document Verification before approving this doctor.", "warning")
+            return redirect(url_for("admin_ai_verification", owner_type="doctor", search=doctor.full_name))
+        was_approved = doctor.status == "approved"
         doctor.status = "approved"
+        doctor.verification_completed_at = doctor.verification_completed_at or datetime.utcnow()
+        if doctor.email and not was_approved:
+            _send_verification_decision_email("doctor", doctor, "approved")
+        for record in records:
+            record.email_sent = True
         admin_db.session.commit()
         flash(f"Dr. {doctor.full_name} has been approved.", "success")
     return redirect(url_for("admin_doctors"))
@@ -4342,7 +6005,19 @@ def admin_approve_doctor(doctor_id):
 def admin_reject_doctor(doctor_id):
     doctor = admin_db.session.get(Doctor, doctor_id)
     if doctor:
-        doctor.status = "rejected"
+        records = admin_db.session.query(DocumentVerification).filter_by(
+            owner_type="doctor", owner_id=doctor.id
+        ).all()
+        note = request.form.get("reason", "").strip()
+        if records:
+            for record in records:
+                _apply_verification_decision(record, "reject", note)
+        else:
+            was_rejected = doctor.status == "rejected"
+            doctor.status = "rejected"
+            doctor.ai_verification_note = note or None
+            if doctor.email and not was_rejected:
+                _send_verification_decision_email("doctor", doctor, "rejected", note)
         admin_db.session.commit()
         flash(f"Dr. {doctor.full_name} has been rejected.", "warning")
     return redirect(url_for("admin_doctors"))
@@ -4403,7 +6078,13 @@ def admin_doctor_detail(doctor_id):
     if not doctor:
         flash("Doctor not found.", "danger")
         return redirect(url_for("admin_doctors"))
-    return render_template("admin/doctor_detail.html", doctor=doctor)
+    doc_verifications = {
+        record.document_id: record
+        for record in admin_db.session.query(DocumentVerification).filter_by(
+            owner_type="doctor", owner_id=doctor.id
+        ).all()
+    }
+    return render_template("admin/doctor_detail.html", doctor=doctor, doc_verifications=doc_verifications)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -4857,6 +6538,29 @@ def _get_user_by_id(user_id):
         return None
 
 
+def _ensure_patient_registration_number(user_row):
+    """Return the patient's permanent registration number, creating it once if needed."""
+    if not user_row:
+        return None
+    existing = user_row["reg_number"]
+    if existing:
+        return existing
+    registration_number = f"MED{user_row['id']:06d}"
+    try:
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE users SET reg_number = %s WHERE id = %s AND reg_number IS NULL",
+            (registration_number, user_row["id"]),
+        )
+        conn.commit()
+        cur.close()
+        conn.close()
+    except Exception:
+        return registration_number
+    return registration_number
+
+
 def _calc_age(dob):
     """Return integer age from a date object, or None."""
     if not dob:
@@ -4864,6 +6568,39 @@ def _calc_age(dob):
     from datetime import date as _date
     today = _date.today()
     return today.year - dob.year - ((today.month, today.day) < (dob.month, dob.day))
+
+
+def _prescription_patient_context(patient_id):
+    """Return the raw patient row and display age/registration values."""
+    patient = _get_user_by_id(patient_id)
+    if not patient:
+        return None
+    return {
+        "patient": patient,
+        "age": _calc_age(patient["dob"]),
+        "reg_number": _ensure_patient_registration_number(patient),
+    }
+
+
+def _parse_prescription_date(value):
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def _doctor_patient_appointments(doctor_id, patient_id):
+    """Appointments establish the doctor-patient relationship for access."""
+    return admin_db.session.query(Appointment).filter(
+        Appointment.doctor_id == doctor_id,
+        Appointment.patient_id == patient_id,
+        Appointment.status.notin_([
+            "Rejected", "Cancelled", "Cancelled by Patient",
+            "Cancelled by Doctor", "Cancelled by Admin", "Payment Expired",
+        ]),
+    ).order_by(Appointment.appointment_date.desc()).all()
 
 
 @app.route("/doctor/patients")
@@ -4922,14 +6659,30 @@ def doctor_patients():
     for u in user_rows:
         pid   = u["id"]
         appts = sorted(patient_appts[pid], key=lambda x: x.appointment_date)
-        completed = [a for a in appts if a.status == "Completed"]
-        last_visit   = appts[-1].appointment_date
-        total_visits = len(appts)
-        status = "New" if total_visits == 1 else "Existing"
+        appt_ids = [a.id for a in appts]
+        note_appt_ids = set()
+        if appt_ids:
+            note_appt_ids = {
+                row[0]
+                for row in admin_db.session.query(DoctorNote.appointment_id).filter(
+                    DoctorNote.doctor_id == doctor_id,
+                    DoctorNote.patient_id == pid,
+                    DoctorNote.appointment_id.in_(appt_ids),
+                ).all()
+            }
+        recorded_visits = [
+            a for a in appts
+            if a.status == "Completed" or a.id in note_appt_ids
+        ]
+        last_visit = recorded_visits[-1].appointment_date if recorded_visits else None
+        total_visits = len(recorded_visits)
+        status = "New" if total_visits <= 1 else "Existing"
         patients.append({
             "id":          pid,
-            "reg_number":  u["reg_number"] or f"MED{pid:06d}",
-            "name":        u["username"],
+            "reg_number":  _ensure_patient_registration_number(u),
+            "name":        u["full_name"] or u["username"],
+            "username":     u["username"],
+            "email":        u["email"],
             "dob":         u["dob"],
             "age":         _calc_age(u["dob"]),
             "gender":      u["gender"] or "—",
@@ -4945,7 +6698,10 @@ def doctor_patients():
     elif sort == "reg_number":
         patients.sort(key=lambda x: x["reg_number"])
     else:   # last_visit (default)
-        patients.sort(key=lambda x: x["last_visit"], reverse=True)
+        patients.sort(
+            key=lambda x: x["last_visit"] or datetime.min.date(),
+            reverse=True,
+        )
 
     return render_template("doctor_patients.html", patients=patients, search=search, sort=sort)
 
@@ -4956,10 +6712,8 @@ def doctor_patient_detail(patient_id):
     """Show full patient profile + visit history for THIS doctor only."""
     doctor_id = session["doctor_id"]
 
-    # Security: only appointments belonging to this doctor
-    appts = admin_db.session.query(Appointment).filter_by(
-        doctor_id=doctor_id, patient_id=patient_id
-    ).order_by(Appointment.appointment_date.desc()).all()
+    # Security: only non-cancelled appointments belonging to this doctor
+    appts = _doctor_patient_appointments(doctor_id, patient_id)
 
     if not appts:
         flash("Patient not found or not associated with your account.", "danger")
@@ -4972,16 +6726,7 @@ def doctor_patient_detail(patient_id):
         return redirect(url_for("doctor_patients"))
 
     age        = _calc_age(user["dob"])
-    reg_number = user["reg_number"] or f"MED{patient_id:06d}"
-
-    non_cancelled = [
-        a for a in appts
-        if a.status not in ("Rejected", "Cancelled", "Cancelled by Patient",
-                            "Cancelled by Doctor", "Cancelled by Admin", "Payment Expired")
-    ]
-    total_visits = len(non_cancelled)
-    last_visit   = non_cancelled[0].appointment_date if non_cancelled else None
-    patient_status = "New" if total_visits <= 1 else "Existing"
+    reg_number = _ensure_patient_registration_number(user)
 
     # Fetch clinical notes for these appointments in one query
     appt_ids = [a.id for a in appts]
@@ -4993,6 +6738,21 @@ def doctor_patient_detail(patient_id):
         ).all()
         notes_map = {n.appointment_id: n for n in notes}
 
+    prescription_rows = admin_db.session.query(Prescription).filter_by(
+        doctor_id=doctor_id, patient_id=patient_id
+    ).order_by(Prescription.created_at.desc()).all()
+    recorded_appt_ids = set(notes_map)
+    recorded_appt_ids.update(
+        rx.appointment_id for rx in prescription_rows if rx.appointment_id
+    )
+    recorded_visits = [
+        a for a in appts
+        if a.status == "Completed" or a.id in recorded_appt_ids
+    ]
+    total_visits = len(recorded_visits)
+    last_visit = recorded_visits[0].appointment_date if recorded_visits else None
+    patient_status = "New" if total_visits <= 1 else "Existing"
+
     return render_template(
         "doctor_patient_detail.html",
         patient=user,
@@ -5003,6 +6763,191 @@ def doctor_patient_detail(patient_id):
         total_visits=total_visits,
         last_visit=last_visit,
         patient_status=patient_status,
+        prescriptions=prescription_rows,
+    )
+
+
+@app.route("/doctor/patients/<int:patient_id>/prescription/new", methods=["GET", "POST"])
+@doctor_login_required
+def doctor_create_prescription(patient_id):
+    """Create a structured prescription only for the doctor's own patient."""
+    doctor = admin_db.session.get(Doctor, session["doctor_id"])
+    if not doctor:
+        session.pop("doctor_id", None)
+        return redirect(url_for("doctor_login"))
+    appointments = _doctor_patient_appointments(doctor.id, patient_id)
+    context = _prescription_patient_context(patient_id)
+    if not doctor or not appointments or not context:
+        flash("Patient not found or not associated with your account.", "danger")
+        return redirect(url_for("doctor_patients"))
+
+    if request.method == "POST":
+        appointment_id = request.form.get("appointment_id", type=int)
+        appointment = next((a for a in appointments if a.id == appointment_id), None)
+        if not appointment:
+            appointment = appointments[0]
+
+        medicine_names = request.form.getlist("medicine_name")
+        medicine_fields = {
+            "generic_name": request.form.getlist("generic_name"),
+            "strength": request.form.getlist("strength"),
+            "dosage": request.form.getlist("dosage"),
+            "time_of_taking": request.form.getlist("time_of_taking"),
+            "duration": request.form.getlist("duration"),
+            "instructions": request.form.getlist("instructions"),
+        }
+        medicines = []
+        for index, medicine_name in enumerate(medicine_names):
+            name = medicine_name.strip()
+            if not name:
+                continue
+            values = {
+                field: (items[index].strip() if index < len(items) else "")
+                for field, items in medicine_fields.items()
+            }
+            medicines.append((
+                name,
+                values,
+                request.form.get(f"prescription_required_{index}") == "on",
+            ))
+
+        if not medicines:
+            flash("Add at least one medicine before saving the prescription.", "warning")
+            return render_template(
+                "doctor_create_prescription.html",
+                doctor=doctor, appointments=appointments, **context,
+            )
+
+        prescription = Prescription(
+            prescription_number=f"RX-{datetime.utcnow().strftime('%Y%m%d%H%M%S')}-{uuid.uuid4().hex[:6].upper()}",
+            doctor_id=doctor.id,
+            patient_id=patient_id,
+            appointment_id=appointment.id,
+            chief_complaint=request.form.get("chief_complaint", "").strip() or None,
+            present_illness=request.form.get("present_illness", "").strip() or None,
+            clinical_findings=request.form.get("clinical_findings", "").strip() or None,
+            diagnosis=request.form.get("diagnosis", "").strip() or None,
+            treatment_plan=request.form.get("treatment_plan", "").strip() or None,
+            clinical_notes=request.form.get("clinical_notes", "").strip() or None,
+            followup_date=_parse_prescription_date(request.form.get("followup_date")),
+            followup_instructions=request.form.get("followup_instructions", "").strip() or None,
+        )
+        admin_db.session.add(prescription)
+        admin_db.session.flush()
+        for position, (name, values, required) in enumerate(medicines, start=1):
+            admin_db.session.add(PrescriptionMedicine(
+                prescription_id=prescription.id,
+                position=position,
+                medicine_name=name,
+                generic_name=values["generic_name"] or None,
+                strength=values["strength"] or None,
+                dosage=values["dosage"] or None,
+                time_of_taking=values["time_of_taking"] or None,
+                duration=values["duration"] or None,
+                instructions=values["instructions"] or None,
+                prescription_required=required,
+            ))
+        # Keep the existing appointment clinical record in sync with the
+        # doctor-confirmed clinical information on this prescription.
+        note = admin_db.session.query(DoctorNote).filter_by(
+            appointment_id=appointment.id,
+            doctor_id=doctor.id,
+            patient_id=patient_id,
+        ).first()
+        if not note:
+            note = DoctorNote(
+                appointment_id=appointment.id,
+                doctor_id=doctor.id,
+                patient_id=patient_id,
+            )
+            admin_db.session.add(note)
+        note.chief_complaint = prescription.chief_complaint
+        note.present_illness = prescription.present_illness
+        note.clinical_findings = prescription.clinical_findings
+        note.diagnosis = prescription.diagnosis
+        note.treatment_plan = prescription.treatment_plan
+        note.notes_text = prescription.clinical_notes
+        note.followup_date = prescription.followup_date
+        note.updated_at = datetime.utcnow()
+        admin_db.session.commit()
+        flash("Prescription saved successfully.", "success")
+        return redirect(url_for("doctor_view_prescription", prescription_id=prescription.id))
+
+    return render_template(
+        "doctor_create_prescription.html",
+        doctor=doctor, appointments=appointments, **context,
+    )
+
+
+@app.route("/doctor/prescription/<int:prescription_id>")
+@doctor_login_required
+def doctor_view_prescription(prescription_id):
+    prescription = admin_db.session.get(Prescription, prescription_id)
+    if not prescription or prescription.doctor_id != session["doctor_id"]:
+        abort(403)
+    # A prescription is only valid inside the treating doctor's patient
+    # relationship, even when its appointment_id is absent on legacy data.
+    if prescription.appointment_id:
+        appointment = admin_db.session.get(Appointment, prescription.appointment_id)
+        if (
+            not appointment
+            or appointment.doctor_id != session["doctor_id"]
+            or appointment.patient_id != prescription.patient_id
+        ):
+            abort(403)
+    elif not _doctor_patient_appointments(
+        session["doctor_id"], prescription.patient_id
+    ):
+        abort(403)
+    context = _prescription_patient_context(prescription.patient_id)
+    if not context:
+        abort(404)
+    return render_template(
+        "prescription.html",
+        prescription=prescription,
+        doctor=prescription.doctor,
+        **context,
+        viewer="doctor",
+    )
+
+
+@app.route("/doctor/prescription/<int:prescription_id>/email", methods=["POST"])
+@doctor_login_required
+def doctor_email_prescription(prescription_id):
+    """Prepare a non-sensitive mailto handoff until an email provider is configured."""
+    prescription = admin_db.session.get(Prescription, prescription_id)
+    if not prescription or prescription.doctor_id != session["doctor_id"]:
+        abort(403)
+    patient = _get_user_by_id(prescription.patient_id)
+    if not patient or not patient["email"]:
+        flash("The patient does not have an email address on file.", "warning")
+    else:
+        flash("Your email client can send the prescription link to the patient. No medical details were placed in the message.", "info")
+    return redirect(url_for("doctor_view_prescription", prescription_id=prescription.id))
+
+
+@app.route("/my-prescriptions")
+@login_required
+def my_prescriptions():
+    prescriptions = admin_db.session.query(Prescription).filter_by(
+        patient_id=session["user_id"]
+    ).order_by(Prescription.created_at.desc()).all()
+    return render_template("my_prescriptions.html", prescriptions=prescriptions)
+
+
+@app.route("/my-prescriptions/<int:prescription_id>")
+@login_required
+def patient_view_prescription(prescription_id):
+    prescription = admin_db.session.get(Prescription, prescription_id)
+    if not prescription or prescription.patient_id != session["user_id"]:
+        abort(403)
+    context = _prescription_patient_context(prescription.patient_id)
+    return render_template(
+        "prescription.html",
+        prescription=prescription,
+        doctor=prescription.doctor,
+        **context,
+        viewer="patient",
     )
 
 
@@ -5071,6 +7016,793 @@ def doctor_appointment_notes(appt_id):
         reg_number=reg_number,
         age=age,
     )
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# MEDICINE MARKETPLACE + PHARMACY PORTAL
+# ══════════════════════════════════════════════════════════════════════════════
+
+MARKETPLACE_DOSAGE_FORMS = ("Tablet", "Capsule", "Syrup", "Cream", "Drops", "Injection", "Other")
+MARKETPLACE_REPORT_REASONS = (
+    "Incorrect information", "Suspicious listing", "Expired medicine",
+    "Unsupported medical claims", "Wrong price", "Incorrect seller", "Other safety concern",
+)
+UNSUPPORTED_MEDICAL_CLAIMS = re.compile(
+    r"\b(guaranteed\s+cure|cures?\s+(diabetes|cancer|any disease)|guaranteed\s+cancer\s+treatment|no\s+side\s*effects?)\b",
+    re.IGNORECASE,
+)
+
+
+def seller_login_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if "seller_id" not in session:
+            flash("Please sign in to your pharmacy account.", "warning")
+            return redirect(url_for("seller_login"))
+        seller = admin_db.session.get(PharmacyCompany, session["seller_id"])
+        if not seller:
+            session.pop("seller_id", None)
+            return redirect(url_for("seller_login"))
+        return f(*args, **kwargs)
+    return decorated
+
+
+def verified_seller_required(f):
+    @seller_login_required
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        seller = admin_db.session.get(PharmacyCompany, session["seller_id"])
+        if not seller.is_active_verified:
+            flash("Your pharmacy must be approved and have a current licence before selling.", "warning")
+            return redirect(url_for("seller_dashboard"))
+        return f(*args, **kwargs)
+    return decorated
+
+
+def _marketplace_date(value):
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except (TypeError, ValueError):
+        return None
+
+
+def _save_private_marketplace_file(file_obj, prefix):
+    if not file_obj or not file_obj.filename or not allowed_doc_file(file_obj.filename):
+        return None
+    safe = secure_filename(file_obj.filename)
+    filename = f"{prefix}_{uuid.uuid4().hex}_{safe}"
+    path = os.path.join(app.config["PHARMACY_DOCS_FOLDER"], filename)
+    file_obj.save(path)
+    return filename, path
+
+
+def _save_medicine_photo(file_obj, prefix):
+    if not file_obj or not file_obj.filename or not allowed_file(file_obj.filename):
+        return None
+    if request.content_length and request.content_length > app.config["MAX_CONTENT_LENGTH"]:
+        return None
+    safe = secure_filename(file_obj.filename)
+    filename = f"{prefix}_{uuid.uuid4().hex}_{safe}"
+    path = os.path.join(app.config["MEDICINE_PHOTOS_FOLDER"], filename)
+    file_obj.save(path)
+    if not os.path.exists(path) or os.path.getsize(path) > 5 * 1024 * 1024:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return None
+    try:
+        from PIL import Image
+        with Image.open(path) as image:
+            image.verify()
+    except Exception:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return None
+    return f"uploads/medicine_products/{filename}"
+
+
+def _marketplace_audit(action, object_type, object_id, reason=None):
+    admin_db.session.add(MarketplaceAuditLog(
+        action=action, admin_id=session.get("admin_id"),
+        object_type=object_type, object_id=object_id, reason=reason,
+    ))
+
+
+def _marketplace_products_query(search="", sort=""):
+    query = admin_db.session.query(MedicineProduct).join(PharmacyCompany).filter(
+        MedicineProduct.status == "approved",
+        PharmacyCompany.status == "approved",
+        MedicineProduct.stock > 0,
+    )
+    today = datetime.utcnow().date()
+    products = [
+        p for p in query.all()
+        if p.seller.is_active_verified and p.expiry_date and p.expiry_date >= today and not p.recalls
+    ]
+    if search:
+        needle = search.lower()
+        products = [p for p in products if needle in " ".join(filter(None, [
+            p.medicine_name, p.generic_name, p.active_ingredient,
+            p.brand_name, p.manufacturer, p.strength, p.dosage_form,
+        ])).lower()]
+    if sort == "price":
+        products.sort(key=lambda p: float(p.price))
+    elif sort == "availability":
+        products.sort(key=lambda p: p.stock, reverse=True)
+    elif sort == "seller":
+        products.sort(key=lambda p: p.seller.company_name.lower())
+    elif sort == "generic":
+        products.sort(key=lambda p: (p.generic_name or p.medicine_name).lower())
+    else:
+        products.sort(key=lambda p: p.created_at or datetime.min, reverse=True)
+    return products
+
+
+@app.route("/pharmacy/register", methods=["GET", "POST"])
+def seller_registration():
+    if request.method == "POST":
+        form = request.form
+        username = form.get("username", "").strip()
+        required = [
+            form.get("company_name", "").strip(), form.get("business_type", "").strip(),
+            form.get("owner_name", "").strip(), form.get("address", "").strip(),
+            form.get("state", "").strip(), form.get("district", "").strip(),
+            form.get("city", "").strip(), form.get("pincode", "").strip(),
+            form.get("contact_number", "").strip(), form.get("email", "").strip(),
+            form.get("drug_license_number", "").strip(), username, form.get("password", ""),
+        ]
+        if not all(required):
+            flash("Please complete all required business and licence fields.", "danger")
+            return render_template("seller_registration.html", form=form)
+        if form.get("password") != form.get("confirm_password"):
+            flash("Passwords do not match.", "danger")
+            return render_template("seller_registration.html", form=form)
+        if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", form.get("email", "").strip()):
+            flash("Enter a valid business email address.", "danger")
+            return render_template("seller_registration.html", form=form)
+        if _username_exists_globally(username):
+            flash("Username is already taken. Please choose another username.", "danger")
+            return render_template("seller_registration.html", form=form)
+        seller = PharmacyCompany(
+            company_name=form.get("company_name").strip(),
+            username=username,
+            business_type=form.get("business_type").strip(),
+            owner_name=form.get("owner_name").strip(),
+            address=form.get("address").strip(),
+            state=form.get("state").strip(), district=form.get("district").strip(),
+            city=form.get("city").strip(), pincode=form.get("pincode").strip(),
+            contact_number=form.get("contact_number").strip(),
+            email=form.get("email").strip(), website=form.get("website", "").strip() or None,
+            drug_license_number=form.get("drug_license_number").strip(),
+            drug_license_type=form.get("drug_license_type", "").strip() or None,
+            license_authority=form.get("license_authority", "").strip() or None,
+            license_valid_from=_marketplace_date(form.get("license_valid_from")),
+            license_expiry_date=_marketplace_date(form.get("license_expiry_date")),
+            gst_number=form.get("gst_number", "").strip() or None,
+            business_registration_number=form.get("business_registration_number", "").strip() or None,
+            password_hash=_bcrypt.hashpw(form.get("password").encode(), _bcrypt.gensalt()).decode(),
+            status="pending",
+             email_verified=False,
+             verification_method="self_registered",
+        )
+        admin_db.session.add(seller)
+        admin_db.session.flush()
+
+        document_fields = (
+            ("doc_drug_license", "Drug Licence"),
+            ("doc_gst", "GST Certificate"),
+            ("doc_business_registration", "Business Registration Certificate"),
+            ("doc_pharmacy_proof", "Pharmacy / Company Proof"),
+            ("doc_authorized_person", "Authorized Person Proof"),
+        )
+        for field, label in document_fields:
+            saved = _save_private_marketplace_file(request.files.get(field), f"seller_{seller.id}_{field}")
+            if saved:
+                filename, path = saved
+                document = PharmacyDocument(
+                    pharmacy_id=seller.id, document_type=label,
+                    filename=filename, file_path=path,
+                    expiry_date=seller.license_expiry_date if field == "doc_drug_license" else None,
+                )
+                admin_db.session.add(document)
+                admin_db.session.flush()
+                ai_status, flags = _screen_document(
+                    "seller", seller.id, document.id, label, path,
+                    f"{seller.company_name} {seller.owner_name} {seller.drug_license_number}",
+                )
+                document.ai_status = ai_status
+                document.ai_flags = json.dumps(flags)
+                document.verification_status = ai_status
+
+        pharmacist_name = form.get("pharmacist_full_name", "").strip()
+        if pharmacist_name:
+            pharmacist = Pharmacist(
+                pharmacy_id=seller.id, full_name=pharmacist_name,
+                qualification=form.get("pharmacist_qualification", "").strip() or None,
+                registration_number=form.get("pharmacist_registration_number", "").strip() or None,
+                registration_authority=form.get("pharmacist_registration_authority", "").strip() or None,
+                contact_number=form.get("pharmacist_contact_number", "").strip() or None,
+                expiry_date=_marketplace_date(form.get("pharmacist_expiry_date")),
+            )
+            admin_db.session.add(pharmacist)
+            admin_db.session.flush()
+            saved = _save_private_marketplace_file(
+                request.files.get("doc_pharmacist_registration"), f"pharmacist_{pharmacist.id}"
+            )
+            if saved:
+                filename, path = saved
+                admin_db.session.add(PharmacistDocument(
+                    pharmacist_id=pharmacist.id, document_type="Pharmacist Registration Certificate",
+                    filename=filename, file_path=path, expiry_date=pharmacist.expiry_date,
+                ))
+                admin_db.session.flush()
+                ai_status, flags = _screen_document(
+                    "seller", seller.id, pharmacist.id,
+                    "Pharmacist Registration Certificate", path,
+                    f"{seller.company_name} {pharmacist.full_name} {pharmacist.registration_number or ''}",
+                )
+                pharmacist_doc = admin_db.session.query(PharmacistDocument).filter_by(
+                    pharmacist_id=pharmacist.id, filename=filename
+                ).first()
+                pharmacist_doc.ai_status = ai_status
+                pharmacist_doc.ai_flags = json.dumps(flags)
+                pharmacist_doc.verification_status = ai_status
+        _marketplace_audit("seller_submitted", "seller", seller.id)
+        admin_db.session.commit()
+        _queue_owner_verifications("seller", seller.id)
+        _send_verification("seller", seller.id, seller.email, "registration")
+        admin_db.session.commit()
+        session["registration_verification"] = {"owner_type": "seller", "owner_id": seller.id}
+        return redirect(url_for("verification_status"))
+    return render_template("seller_registration.html", form={})
+
+
+@app.route("/pharmacy/login", methods=["GET", "POST"])
+def seller_login():
+    if request.method == "POST":
+        identifier = request.form.get("identifier", request.form.get("email", "")).strip()
+        password = request.form.get("password", "")
+        seller = admin_db.session.query(PharmacyCompany).filter_by(username=identifier).first()
+        candidates = [seller] if seller else admin_db.session.query(PharmacyCompany).filter(
+            admin_db.func.lower(PharmacyCompany.email) == identifier.lower()
+        ).all()
+        seller = next((candidate for candidate in candidates if candidate.check_password(password)), None)
+        if not seller:
+            flash("Invalid pharmacy email or password.", "danger")
+            return redirect(url_for("seller_login"))
+        if seller.status == "suspended":
+            flash("This pharmacy account is suspended. Contact Medicare support.", "danger")
+            return redirect(url_for("seller_login"))
+        if not seller.email_verified:
+            session["pending_verification_type"] = "seller"
+            session["pending_verification_id"] = seller.id
+            flash("Please verify your email before signing in.", "warning")
+            return redirect(url_for("resend_verification", owner_type="seller", owner_id=seller.id))
+        session.clear()
+        session["seller_id"] = seller.id
+        session["seller_name"] = seller.company_name
+        return redirect(url_for("seller_dashboard"))
+    return render_template("seller_login.html")
+
+
+@app.route("/pharmacy/profile/change-email", methods=["GET", "POST"])
+@seller_login_required
+def seller_change_email():
+    if request.method == "POST":
+        error = _change_email_for_session("seller", session["seller_id"], request.form.get("new_email", ""))
+        if error:
+            flash(error, "danger")
+        else:
+            admin_db.session.commit()
+            flash("Verification sent. Your current email stays active until the new one is verified.", "success")
+            return redirect(url_for("seller_dashboard"))
+    return render_template("change_email.html", account_type="seller")
+
+
+@app.route("/pharmacy/logout")
+def seller_logout():
+    session.pop("seller_id", None)
+    session.pop("seller_name", None)
+    return redirect(url_for("index"))
+
+
+@app.route("/pharmacy/dashboard")
+@seller_login_required
+def seller_dashboard():
+    seller = admin_db.session.get(PharmacyCompany, session["seller_id"])
+    products = seller.products
+    orders = seller.orders
+    return render_template(
+        "seller_dashboard.html", seller=seller, products=products, orders=orders,
+        low_stock=[p for p in products if p.status == "approved" and p.stock <= p.low_stock_threshold],
+        expiring=[p for p in products if p.expiry_date and p.expiry_date <= datetime.utcnow().date() + timedelta(days=60)],
+    )
+
+
+@app.route("/pharmacy/products", methods=["GET", "POST"])
+@verified_seller_required
+def seller_products():
+    seller = admin_db.session.get(PharmacyCompany, session["seller_id"])
+    if request.method == "POST":
+        form = request.form
+        name = form.get("medicine_name", "").strip()
+        photo = _save_medicine_photo(request.files.get("medicine_photo"), f"seller_{seller.id}")
+        info = " ".join([form.get("medicine_name", ""), form.get("generic_name", ""),
+                         form.get("brand_name", ""), form.get("product_information", "")])
+        expiry_date = _marketplace_date(form.get("expiry_date"))
+        if not name or not form.get("price") or not expiry_date or not photo:
+            flash("Medicine name, price, expiry date, and a valid medicine photo are required.", "danger")
+            return render_template("seller_products.html", seller=seller, products=seller.products, dosage_forms=MARKETPLACE_DOSAGE_FORMS, form=form)
+        if UNSUPPORTED_MEDICAL_CLAIMS.search(info):
+            flash("Unsupported medical claims are not allowed in product information.", "danger")
+            return render_template("seller_products.html", seller=seller, products=seller.products, dosage_forms=MARKETPLACE_DOSAGE_FORMS, form=form)
+        try:
+            price = float(form.get("price"))
+            stock = int(form.get("stock", 0))
+            threshold = int(form.get("low_stock_threshold", 5))
+        except ValueError:
+            flash("Price and stock values must be valid numbers.", "danger")
+            return render_template("seller_products.html", seller=seller, products=seller.products, dosage_forms=MARKETPLACE_DOSAGE_FORMS, form=form)
+        product = MedicineProduct(
+            seller_id=seller.id, medicine_name=name,
+            generic_name=form.get("generic_name", "").strip() or None,
+            active_ingredient=form.get("active_ingredient", "").strip() or None,
+            brand_name=form.get("brand_name", "").strip() or None,
+            manufacturer=form.get("manufacturer", "").strip() or None,
+            strength=form.get("strength", "").strip() or None,
+            dosage_form=form.get("dosage_form", "").strip() or None,
+            pack_size=form.get("pack_size", "").strip() or None,
+            price=price, stock=max(0, stock), low_stock_threshold=max(0, threshold),
+            manufacturing_date=_marketplace_date(form.get("manufacturing_date")),
+            expiry_date=expiry_date,
+            batch_number=form.get("batch_number", "").strip() or None,
+            prescription_required=bool(form.get("prescription_required")),
+            product_information=form.get("product_information", "").strip() or None,
+            storage_information=form.get("storage_information", "").strip() or None,
+            photo_path=photo,
+            status="pending",
+        )
+        admin_db.session.add(product)
+        admin_db.session.commit()
+        flash("Product submitted for admin approval.", "success")
+        return redirect(url_for("seller_products"))
+    return render_template("seller_products.html", seller=seller, products=seller.products, dosage_forms=MARKETPLACE_DOSAGE_FORMS, form={})
+
+
+@app.route("/pharmacy/orders")
+@verified_seller_required
+def seller_orders():
+    seller = admin_db.session.get(PharmacyCompany, session["seller_id"])
+    orders = admin_db.session.query(MedicineOrder).filter_by(seller_id=seller.id).order_by(MedicineOrder.created_at.desc()).all()
+    return render_template("seller_orders.html", seller=seller, orders=orders)
+
+
+@app.route("/pharmacy/orders/<int:order_id>/prescription/<action>", methods=["POST"])
+@verified_seller_required
+def seller_review_prescription(order_id, action):
+    if action not in ("approve", "reject", "clarify"):
+        abort(404)
+    seller = admin_db.session.get(PharmacyCompany, session["seller_id"])
+    pharmacist = next((p for p in seller.pharmacists if p.is_verified), None)
+    order = admin_db.session.get(MedicineOrder, order_id)
+    if not pharmacist or not order or order.seller_id != seller.id or not order.prescription_submission:
+        abort(403)
+    prescription = order.prescription_submission
+    prescription.verification_status = {"approve": "approved", "reject": "rejected", "clarify": "under_review"}[action]
+    prescription.pharmacist_note = request.form.get("note", "").strip() or None
+    # This review is performed by the seller's verified pharmacist, not by
+    # an admin account. The admin only verifies the pharmacist identity.
+    prescription.reviewed_by = pharmacist.id
+    prescription.reviewed_at = datetime.utcnow()
+    order.prescription_verification_status = prescription.verification_status
+    if action == "approve":
+        order.order_status = "processing"
+    elif action == "reject":
+        order.order_status = "rejected"
+    admin_db.session.commit()
+    flash("Prescription review saved.", "success")
+    return redirect(url_for("seller_orders"))
+
+
+@app.route("/marketplace")
+@login_required
+def marketplace():
+    search = request.args.get("q", "").strip()
+    sort = request.args.get("sort", "")
+    products = _marketplace_products_query(search, sort)
+    return render_template("marketplace.html", products=products, search=search, sort=sort)
+
+
+@app.route("/marketplace/product/<int:product_id>", methods=["GET", "POST"])
+@login_required
+def marketplace_product(product_id):
+    product = admin_db.session.get(MedicineProduct, product_id)
+    if not product or not product.seller.is_active_verified or product.status != "approved":
+        return "Product not found or no longer available.", 404
+    if request.method == "POST":
+        reason = request.form.get("reason", "").strip()
+        if reason not in MARKETPLACE_REPORT_REASONS:
+            reason = "Other safety concern"
+        admin_db.session.add(ProductReport(
+            product_id=product.id, reported_by=session["user_id"],
+            reason=reason, description=request.form.get("description", "").strip() or None,
+        ))
+        admin_db.session.commit()
+        flash("Thank you. The product report was sent to Medicare review.", "success")
+        return redirect(url_for("marketplace_product", product_id=product.id))
+    prescriptions = admin_db.session.query(MarketplacePrescription).filter_by(
+        patient_id=session["user_id"], product_id=product.id, seller_id=product.seller_id
+    ).order_by(MarketplacePrescription.created_at.desc()).all()
+    authored_prescriptions = admin_db.session.query(Prescription).filter_by(
+        patient_id=session["user_id"]
+    ).order_by(Prescription.created_at.desc()).all()
+    return render_template(
+        "marketplace_product.html",
+        product=product,
+        prescriptions=prescriptions,
+        authored_prescriptions=authored_prescriptions,
+        report_reasons=MARKETPLACE_REPORT_REASONS,
+    )
+
+
+@app.route("/marketplace/product/<int:product_id>/photo")
+def marketplace_product_photo(product_id):
+    product = admin_db.session.get(MedicineProduct, product_id)
+    if not product or not product.photo_path:
+        abort(404)
+    is_admin = session.get("admin_id") and session.get("auth_stage") == "complete"
+    is_owner = session.get("seller_id") == product.seller_id
+    if product.status != "approved" and not (is_admin or is_owner):
+        abort(404)
+    return send_file(os.path.join(app.static_folder, product.photo_path), as_attachment=False)
+
+
+@app.route("/marketplace/product/<int:product_id>/prescription", methods=["POST"])
+@login_required
+def marketplace_prescription_upload(product_id):
+    product = admin_db.session.get(MedicineProduct, product_id)
+    if not product or not product.prescription_required or not product.seller.is_active_verified:
+        abort(404)
+    saved = _save_private_marketplace_file(request.files.get("prescription"), f"patient_{session['user_id']}_product_{product.id}")
+    if not saved:
+        flash("Upload a valid prescription file (PDF, JPG, PNG, or WEBP).", "danger")
+        return redirect(url_for("marketplace_product", product_id=product.id))
+    filename, path = saved
+    prescription = MarketplacePrescription(
+        patient_id=session["user_id"], seller_id=product.seller_id, product_id=product.id,
+        filename=filename, file_path=path, verification_status="pending",
+    )
+    admin_db.session.add(prescription)
+    admin_db.session.commit()
+    flash("Prescription submitted. The verified pharmacist must review it before ordering.", "success")
+    return redirect(url_for("marketplace_product", product_id=product.id))
+
+
+@app.route("/marketplace/product/<int:product_id>/order", methods=["POST"])
+@login_required
+def marketplace_order(product_id):
+    product = admin_db.session.get(MedicineProduct, product_id)
+    if not product or not product.seller.is_active_verified or not product.can_order:
+        flash("This medicine is not currently available for ordering.", "danger")
+        return redirect(url_for("marketplace"))
+    try:
+        quantity = int(request.form.get("quantity", 1))
+    except ValueError:
+        quantity = 0
+    if quantity < 1 or quantity > product.stock:
+        flash("Choose a valid quantity within current stock.", "danger")
+        return redirect(url_for("marketplace_product", product_id=product.id))
+    prescription = None
+    authored_prescription = None
+    if product.prescription_required:
+        authored_id = request.form.get("authored_prescription_id", type=int)
+        if authored_id:
+            authored_prescription = admin_db.session.get(Prescription, authored_id)
+            if (
+                not authored_prescription
+                or authored_prescription.patient_id != session["user_id"]
+                or not authored_prescription.medicines
+            ):
+                authored_prescription = None
+        if not authored_prescription:
+            prescription_id = request.form.get("prescription_id", type=int)
+            prescription = admin_db.session.get(MarketplacePrescription, prescription_id) if prescription_id else None
+        if not authored_prescription and (
+            not prescription
+            or prescription.patient_id != session["user_id"]
+            or prescription.product_id != product.id
+            or prescription.verification_status != "approved"
+        ):
+            flash("An approved prescription is required before ordering this medicine.", "warning")
+            return redirect(url_for("marketplace_product", product_id=product.id))
+    product.stock -= quantity
+    order = MedicineOrder(
+        order_number=f"MED-{datetime.utcnow():%Y%m%d}-{uuid.uuid4().hex[:8].upper()}",
+        patient_id=session["user_id"], seller_id=product.seller_id,
+        prescription_id=authored_prescription.id if authored_prescription else None,
+        prescription_submission_id=prescription.id if prescription else None,
+        order_status="placed",
+        prescription_verification_status="approved" if (prescription or authored_prescription) else "not_required",
+        total_amount=float(product.price) * quantity,
+    )
+    order.items.append(MedicineOrderItem(product_id=product.id, quantity=quantity, price=product.price))
+    admin_db.session.add(order)
+    admin_db.session.flush()
+    if authored_prescription:
+        admin_db.session.add(PrescriptionOrderProof(
+            prescription_id=authored_prescription.id,
+            patient_id=session["user_id"],
+            seller_id=product.seller_id,
+            product_id=product.id,
+            order_id=order.id,
+            prescription_reference=authored_prescription.prescription_number,
+        ))
+    admin_db.session.commit()
+    flash(f"Order {order.order_number} placed successfully.", "success")
+    return redirect(url_for("my_medicine_orders"))
+
+
+@app.route("/my-medicine-orders")
+@login_required
+def my_medicine_orders():
+    orders = admin_db.session.query(MedicineOrder).filter_by(patient_id=session["user_id"]).order_by(MedicineOrder.created_at.desc()).all()
+    return render_template("my_medicine_orders.html", orders=orders)
+
+
+@app.route("/marketplace/prescriptions/<int:prescription_id>/file")
+@seller_login_required
+def seller_prescription_file(prescription_id):
+    prescription = admin_db.session.get(MarketplacePrescription, prescription_id)
+    seller = admin_db.session.get(PharmacyCompany, session["seller_id"])
+    if not prescription or prescription.seller_id != seller.id:
+        abort(403)
+    return send_file(prescription.file_path, as_attachment=False, download_name="prescription")
+
+
+@app.route("/pharmacy/orders/<int:order_id>/authored-prescription")
+@verified_seller_required
+def seller_authored_prescription_proof(order_id):
+    """Show only the order-scoped proof, not the patient's clinical record."""
+    seller = admin_db.session.get(PharmacyCompany, session["seller_id"])
+    order = admin_db.session.get(MedicineOrder, order_id)
+    proof = order.authored_prescription_proof if order else None
+    if not order or order.seller_id != seller.id or not proof:
+        abort(403)
+    return render_template("prescription_order_proof.html", order=order, proof=proof)
+
+
+@app.route("/admin/sellers")
+@admin_panel_login_required
+def admin_sellers():
+    status = request.args.get("status", "").strip()
+    search = request.args.get("search", "").strip()
+    query = admin_db.session.query(PharmacyCompany)
+    if status:
+        query = query.filter_by(status=status)
+    if search:
+        term = f"%{search}%"
+        query = query.filter(
+            (PharmacyCompany.company_name.ilike(term)) |
+            (PharmacyCompany.email.ilike(term)) |
+            (PharmacyCompany.drug_license_number.ilike(term))
+        )
+    sellers = query.order_by(PharmacyCompany.created_at.desc()).all()
+    counts = {s: admin_db.session.query(PharmacyCompany).filter_by(status=s).count() for s in ("pending", "under_review", "approved", "rejected", "suspended")}
+    return render_template("admin/sellers.html", sellers=sellers, status=status, search=search, counts=counts)
+
+
+@app.route("/admin/sellers/<int:seller_id>")
+@admin_panel_login_required
+def admin_seller_detail(seller_id):
+    seller = admin_db.session.get(PharmacyCompany, seller_id)
+    if not seller:
+        return "Seller not found", 404
+    audits = admin_db.session.query(MarketplaceAuditLog).filter_by(object_type="seller", object_id=seller.id).order_by(MarketplaceAuditLog.created_at.desc()).all()
+    verification_map = {
+        record.document_id: record
+        for record in admin_db.session.query(DocumentVerification).filter_by(
+            owner_type="seller", owner_id=seller.id
+        ).all()
+    }
+    return render_template("admin/seller_detail.html", seller=seller, audits=audits, verification_map=verification_map)
+
+
+@app.route("/admin/sellers/<int:seller_id>/status/<new_status>", methods=["POST"])
+@admin_panel_login_required
+def admin_seller_status(seller_id, new_status):
+    if new_status not in ("under_review", "approved", "rejected", "suspended"):
+        abort(404)
+    seller = admin_db.session.get(PharmacyCompany, seller_id)
+    if not seller:
+        abort(404)
+    old_seller_status = seller.status
+    if new_status == "approved" and seller.license_expiry_date and seller.license_expiry_date < datetime.utcnow().date():
+        flash("This seller's drug licence is expired and cannot be approved.", "error")
+        return redirect(url_for("admin_seller_detail", seller_id=seller.id))
+    records = admin_db.session.query(DocumentVerification).filter_by(
+        owner_type="seller", owner_id=seller.id
+    ).all()
+    if new_status == "approved" and records and not all(
+        record.final_status == "admin_approved" for record in records
+    ):
+        flash("Review and approve every seller document in AI Document Verification first.", "warning")
+        return redirect(url_for("admin_ai_verification", owner_type="seller", search=seller.company_name))
+    note = request.form.get("reason", "").strip()
+    if new_status == "rejected" and records:
+        for record in records:
+            _apply_verification_decision(record, "reject", note)
+    seller.status = new_status
+    seller.review_note = note or None
+    seller.verified_at = datetime.utcnow() if new_status == "approved" else None
+    seller.verified_by = session.get("admin_id") if new_status == "approved" else None
+    if new_status == "approved" and seller.email and old_seller_status != "approved":
+        _send_verification_decision_email("seller", seller, "approved")
+        for record in records:
+            record.email_sent = True
+    _marketplace_audit(f"seller_{new_status}", "seller", seller.id, seller.review_note)
+    admin_db.session.commit()
+    flash(f"Seller status updated to {seller.status_label}.", "success")
+    return redirect(url_for("admin_seller_detail", seller_id=seller.id))
+
+
+@app.route("/admin/sellers/documents/<int:document_id>/status/<new_status>", methods=["POST"])
+@admin_panel_login_required
+def admin_document_status(document_id, new_status):
+    if new_status not in ("verified", "rejected"):
+        abort(404)
+    document = admin_db.session.get(PharmacyDocument, document_id)
+    if not document:
+        abort(404)
+    verification = admin_db.session.query(DocumentVerification).filter_by(
+        owner_type="seller", document_id=document.id
+    ).order_by(DocumentVerification.id.desc()).first()
+    if verification:
+        flash("Use AI Document Verification to record the final document decision.", "warning")
+        return redirect(url_for("admin_ai_verification_detail", verification_id=verification.id))
+    document.verification_status = new_status
+    document.verified_by = session.get("admin_id")
+    document.verified_at = datetime.utcnow()
+    _marketplace_audit(f"document_{new_status}", "document", document.id, request.form.get("reason", "").strip() or None)
+    admin_db.session.commit()
+    return redirect(url_for("admin_seller_detail", seller_id=document.pharmacy_id))
+
+
+@app.route("/admin/pharmacists/<int:pharmacist_id>/status/<new_status>", methods=["POST"])
+@admin_panel_login_required
+def admin_pharmacist_status(pharmacist_id, new_status):
+    if new_status not in ("verified", "rejected", "expired"):
+        abort(404)
+    pharmacist = admin_db.session.get(Pharmacist, pharmacist_id)
+    if not pharmacist:
+        abort(404)
+    pharmacist.verification_status = new_status
+    pharmacist.review_note = request.form.get("reason", "").strip() or None
+    pharmacist.verified_by = session.get("admin_id")
+    pharmacist.verified_at = datetime.utcnow()
+    _marketplace_audit(f"pharmacist_{new_status}", "pharmacist", pharmacist.id, pharmacist.review_note)
+    admin_db.session.commit()
+    return redirect(url_for("admin_seller_detail", seller_id=pharmacist.pharmacy_id))
+
+
+@app.route("/admin/marketplace/products")
+@admin_panel_login_required
+def admin_products():
+    status = request.args.get("status", "").strip()
+    search = request.args.get("search", "").strip()
+    query = admin_db.session.query(MedicineProduct).join(PharmacyCompany)
+    if status:
+        query = query.filter(MedicineProduct.status == status)
+    if search:
+        term = f"%{search}%"
+        query = query.filter((MedicineProduct.medicine_name.ilike(term)) | (PharmacyCompany.company_name.ilike(term)))
+    products = query.order_by(MedicineProduct.created_at.desc()).all()
+    return render_template("admin/products.html", products=products, status=status, search=search)
+
+
+@app.route("/admin/marketplace/products/<int:product_id>/status/<new_status>", methods=["POST"])
+@admin_panel_login_required
+def admin_product_status(product_id, new_status):
+    if new_status not in ("approved", "rejected", "suspended", "recalled"):
+        abort(404)
+    product = admin_db.session.get(MedicineProduct, product_id)
+    if not product:
+        abort(404)
+    product.status = new_status
+    reason = request.form.get("reason", "").strip() or None
+    if new_status == "recalled":
+        admin_db.session.add(Recall(product_id=product.id, batch_number=product.batch_number, reason=reason or "Admin recall"))
+    _marketplace_audit(f"product_{new_status}", "product", product.id, reason)
+    admin_db.session.commit()
+    flash("Product moderation decision saved.", "success")
+    return redirect(url_for("admin_products"))
+
+
+@app.route("/admin/marketplace/documents/<int:document_id>/file")
+@admin_panel_login_required
+def admin_marketplace_document(document_id):
+    document = admin_db.session.get(PharmacyDocument, document_id)
+    if not document:
+        document = admin_db.session.get(PharmacistDocument, document_id)
+    if not document:
+        abort(404)
+    return send_file(document.file_path, as_attachment=False, download_name=document.filename)
+
+
+@app.route("/admin/marketplace/pharmacist-documents/<int:document_id>/file")
+@admin_panel_login_required
+def admin_pharmacist_document(document_id):
+    document = admin_db.session.get(PharmacistDocument, document_id)
+    if not document:
+        abort(404)
+    return send_file(document.file_path, as_attachment=False, download_name=document.filename)
+
+
+@app.route("/pharmacy/orders/<int:order_id>/status/<new_status>", methods=["POST"])
+@verified_seller_required
+def seller_order_status(order_id, new_status):
+    if new_status not in ("processing", "shipped", "completed", "cancelled"):
+        abort(404)
+    seller = admin_db.session.get(PharmacyCompany, session["seller_id"])
+    order = admin_db.session.get(MedicineOrder, order_id)
+    if not order or order.seller_id != seller.id:
+        abort(403)
+    if order.prescription_verification_status == "rejected" and new_status != "cancelled":
+        flash("A rejected prescription order cannot be fulfilled.", "danger")
+        return redirect(url_for("seller_orders"))
+    order.order_status = new_status
+    admin_db.session.commit()
+    flash("Order status updated.", "success")
+    return redirect(url_for("seller_orders"))
+
+
+@app.route("/admin/marketplace/reports")
+@admin_panel_login_required
+def admin_marketplace_reports():
+    reports = admin_db.session.query(ProductReport).join(MedicineProduct).order_by(ProductReport.created_at.desc()).all()
+    return render_template("admin/reports.html", reports=reports)
+
+
+@app.route("/admin/marketplace/reports/<int:report_id>/<action>", methods=["POST"])
+@admin_panel_login_required
+def admin_marketplace_report_action(report_id, action):
+    if action not in ("resolve", "dismiss"):
+        abort(404)
+    report = admin_db.session.get(ProductReport, report_id)
+    if not report:
+        abort(404)
+    report.status = "resolved" if action == "resolve" else "dismissed"
+    report.resolved_at = datetime.utcnow()
+    _marketplace_audit(f"report_{action}", "report", report.id, request.form.get("reason", "").strip() or None)
+    admin_db.session.commit()
+    flash("Product report updated.", "success")
+    return redirect(url_for("admin_marketplace_reports"))
+
+
+def _resume_pending_verifications():
+    """Recover jobs left pending by a process restart without restarting on page refresh."""
+    try:
+        with app.app_context():
+            pending_ids = [
+                record.id
+                for record in admin_db.session.query(DocumentVerification).filter(
+                    DocumentVerification.ai_status.in_(["pending_ai_review", "ai_failed"])
+                ).all()
+            ]
+            for verification_id in pending_ids:
+                _queue_document_verification(verification_id)
+    except Exception as exc:
+        app.logger.warning("Pending verification recovery skipped: %s", exc)
+
+
+try:
+    _resume_pending_verifications()
+except Exception as _resume_error:
+    app.logger.warning("Verification recovery unavailable: %s", _resume_error)
 
 
 if __name__ == "__main__":

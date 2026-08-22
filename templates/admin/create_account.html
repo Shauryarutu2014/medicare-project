@@ -1,0 +1,172 @@
+{% extends "admin/base.html" %}
+{% block title %}Create Account — AdminPanel{% endblock %}
+{% block page_title %}Create Account{% endblock %}
+{% block top_actions %}
+<span class="role-note">Created by {{ 'Super Admin' if session.get('admin_role') == 'superadmin' else 'Administrator' }}</span>
+{% endblock %}
+
+{% block head %}
+<style>
+  .account-card { max-width: 980px; }
+  .intro { color: #64748b; margin: 0 0 22px; line-height: 1.55; }
+  .verified-note {
+    display: flex; gap: 10px; align-items: flex-start; padding: 13px 15px;
+    border: 1px solid #bbf7d0; border-radius: 10px; background: #f0fdf4;
+    color: #166534; font-size: .88rem; line-height: 1.45; margin-bottom: 22px;
+  }
+  .verified-note strong { display: block; margin-bottom: 2px; }
+  .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .section-label {
+    grid-column: 1 / -1; color: #4f46e5; font-size: .78rem; font-weight: 800;
+    letter-spacing: .08em; text-transform: uppercase; border-bottom: 1px solid #e0e7ff;
+    padding-bottom: 7px; margin-top: 5px;
+  }
+  .field.full { grid-column: 1 / -1; }
+  .field label { display: block; color: #334155; font-size: .83rem; font-weight: 700; margin-bottom: 6px; }
+  .field input, .field select, .field textarea {
+    box-sizing: border-box; width: 100%; border: 1px solid #cbd5e1; border-radius: 8px;
+    background: #fff; color: #0f172a; font: inherit; padding: 10px 12px;
+  }
+  .field textarea { min-height: 74px; resize: vertical; }
+  .field input:focus, .field select:focus, .field textarea:focus {
+    outline: 2px solid #c7d2fe; border-color: #4f46e5;
+  }
+  .required { color: #dc2626; }
+  .account-fields { display: contents; }
+  .account-fields[hidden] { display: none; }
+  .review-note {
+    grid-column: 1 / -1; padding: 12px 14px; border-radius: 9px; background: #fff7ed;
+    border: 1px solid #fed7aa; color: #9a3412; font-size: .84rem; line-height: 1.45;
+  }
+  .actions { display: flex; gap: 10px; margin-top: 24px; }
+  .btn-primary, .btn-secondary {
+    border-radius: 8px; padding: 10px 17px; font-size: .88rem; font-weight: 800;
+    text-decoration: none; cursor: pointer;
+  }
+  .btn-primary { border: 0; background: #4f46e5; color: #fff; }
+  .btn-primary:hover { background: #4338ca; }
+  .btn-secondary { border: 1px solid #cbd5e1; background: #fff; color: #475569; }
+  .role-note { color: #64748b; font-size: .84rem; }
+  @media (max-width: 700px) {
+    .form-grid { grid-template-columns: 1fr; }
+    .field.full, .section-label, .review-note { grid-column: auto; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card account-card">
+  <div class="card-header">
+    <div class="card-title">Create a verified account</div>
+    <p class="intro">Accounts created here are immediately email-verified because an authorized administrator created them. The same email may be reused for any number of User, Doctor, and Seller accounts. Usernames must be unique across the entire Medicare system, including admins and super admins.</p>
+  </div>
+  <div class="card-content">
+    <div class="verified-note">
+      <span aria-hidden="true">✓</span>
+      <div><strong>No email verification email will be sent</strong>The account will be stored with <code>verification_method=admin_created</code> and can proceed without a verification link.</div>
+    </div>
+
+    <form method="post" id="createAccountForm">
+      <div class="form-grid">
+        <div class="section-label">Account credentials</div>
+        <div class="field">
+          <label for="profile_type">Account type <span class="required">*</span></label>
+          <select id="profile_type" name="profile_type" required>
+            {% set selected_type = form.get('profile_type', 'user') %}
+            <option value="user" {% if selected_type == 'user' %}selected{% endif %}>User</option>
+            <option value="doctor" {% if selected_type == 'doctor' %}selected{% endif %}>Doctor</option>
+            <option value="seller" {% if selected_type == 'seller' %}selected{% endif %}>Seller / Pharmacy</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="email">Email <span class="required">*</span></label>
+          <input id="email" name="email" type="email" required value="{{ form.get('email', '') }}">
+        </div>
+        <div class="field">
+          <label for="username">Username <span class="required">*</span></label>
+          <input id="username" name="username" required value="{{ form.get('username', '') }}">
+        </div>
+        <div class="field">
+          <label for="password">Password <span class="required">*</span></label>
+          <input id="password" name="password" type="password" minlength="8" required>
+        </div>
+
+        <div class="account-fields" data-type="user">
+          <div class="section-label">User details</div>
+          <div class="field">
+            <label for="user_full_name">Full name</label>
+            <input id="user_full_name" name="full_name" value="{{ form.get('full_name', '') }}">
+          </div>
+        </div>
+
+        <div class="account-fields" data-type="doctor" hidden>
+          <div class="section-label">Doctor professional details</div>
+          {% for name,label in [
+            ('full_name','Full name'), ('registration_number','Registration number'),
+            ('qualification','Qualification'), ('specialization','Specialization'),
+            ('hospital_name','Hospital / clinic'), ('phone','Phone'),
+            ('state','State'), ('district','District'), ('city','City')
+          ] %}
+          <div class="field">
+            <label for="doctor_{{ name }}">{{ label }} <span class="required">*</span></label>
+            <input id="doctor_{{ name }}" name="{{ name }}" value="{{ form.get(name, '') }}">
+          </div>
+          {% endfor %}
+          <div class="field full">
+            <label for="doctor_address">Address <span class="required">*</span></label>
+            <textarea id="doctor_address" name="address">{{ form.get('address', '') }}</textarea>
+          </div>
+          <div class="review-note">Doctor status starts as <strong>Pending</strong>. Professional documents, AI screening, and final admin approval remain required before the doctor can access the approved portal.</div>
+        </div>
+
+        <div class="account-fields" data-type="seller" hidden>
+          <div class="section-label">Seller / pharmacy details</div>
+          {% for name,label in [
+            ('company_name','Company name'), ('owner_name','Owner name'),
+            ('business_type','Business type'), ('contact_number','Contact number'),
+            ('drug_license_number','Drug licence number'), ('drug_license_type','Drug licence type'),
+            ('license_authority','Licence authority'), ('license_expiry_date','Licence expiry date'),
+            ('gst_number','GST number'), ('state','State'), ('district','District'),
+            ('city','City'), ('pincode','Pincode')
+          ] %}
+          <div class="field">
+            <label for="seller_{{ name }}">{{ label }}{% if name in ['company_name','owner_name','business_type','contact_number','drug_license_number','state','district','city','pincode'] %} <span class="required">*</span>{% endif %}</label>
+            <input id="seller_{{ name }}" name="{{ name }}" {% if name == 'license_expiry_date' %}type="date"{% endif %} value="{{ form.get(name, '') }}">
+          </div>
+          {% endfor %}
+          <div class="field full">
+            <label for="seller_address">Address <span class="required">*</span></label>
+            <textarea id="seller_address" name="address">{{ form.get('address', '') }}</textarea>
+          </div>
+          <div class="review-note">Seller status starts as <strong>Pending</strong>. Business documents, AI screening, and final admin approval remain required before selling tools are enabled.</div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn-primary" type="submit">Create account</button>
+        <a class="btn-secondary" href="{{ url_for('admin_dashboard') }}">Cancel</a>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const typeSelect = document.getElementById("profile_type");
+  const groups = [...document.querySelectorAll(".account-fields")];
+  function updateAccountFields() {
+    const selected = typeSelect.value;
+    groups.forEach(group => {
+      const active = group.dataset.type === selected;
+      group.hidden = !active;
+      group.querySelectorAll("input, textarea").forEach(input => {
+        input.disabled = !active;
+        input.required = active && input.id !== "user_full_name" &&
+          !["drug_license_type", "license_authority", "gst_number", "license_expiry_date"].includes(input.name);
+      });
+    });
+  }
+  typeSelect.addEventListener("change", updateAccountFields);
+  updateAccountFields();
+</script>
+{% endblock %}

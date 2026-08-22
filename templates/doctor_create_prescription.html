@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% block title %}Create Prescription — Medicare{% endblock %}
+
+{% block extra_head %}
+<style>
+.rx-form-page { background:#f1f5f9; min-height:100vh; padding:38px 20px 72px; }
+.rx-form-wrap { max-width:1080px; margin:auto; }
+.rx-form-card { background:#fff; border-radius:16px; box-shadow:0 4px 20px rgba(15,23,42,.08); padding:28px; margin-bottom:20px; }
+.rx-form-card h1 { margin:0 0 6px; color:#07587d; font-size:1.65rem; }
+.rx-form-card h2 { color:#07587d; font-size:1rem; border-bottom:1px solid #dbe5ea; padding-bottom:9px; margin:0 0 16px; }
+.rx-muted { color:#64748b; margin:0 0 22px; }
+.rx-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
+.rx-field { display:flex; flex-direction:column; gap:5px; }
+.rx-field.full { grid-column:1/-1; }
+.rx-field label { color:#475569; font-size:.78rem; font-weight:800; text-transform:uppercase; letter-spacing:.04em; }
+.rx-field input,.rx-field select,.rx-field textarea { width:100%; border:1px solid #cbd5e1; border-radius:8px; padding:10px 11px; font:inherit; color:#1e293b; background:#fff; }
+.rx-field textarea { min-height:78px; resize:vertical; }
+.rx-field input:focus,.rx-field select:focus,.rx-field textarea:focus { outline:2px solid #99d2e7; border-color:#07587d; }
+.profile-strip { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; background:#f3f7f9; border-left:5px solid #07587d; padding:15px; margin-bottom:22px; }
+.profile-strip div { min-width:0; }.profile-strip label { display:block;color:#78838a;font-size:.7rem;text-transform:uppercase;font-weight:800;margin-bottom:3px; }.profile-strip span { color:#1e293b;font-weight:600;font-size:.9rem; overflow-wrap:anywhere; }
+.medicine-row { border:1px solid #dbe5ea; border-radius:10px; padding:14px; margin-bottom:12px; background:#fbfdfe; position:relative; }
+.medicine-row .rx-grid { grid-template-columns:2fr 1.4fr 1fr 1fr; }
+.medicine-row .remove-row { position:absolute; right:10px; top:10px; border:0;background:#fee2e2;color:#991b1b;border-radius:6px;padding:4px 8px;cursor:pointer;font-weight:700; }
+.rx-actions { display:flex; gap:10px; flex-wrap:wrap; margin-top:18px; }.rx-btn { border:0;border-radius:8px;padding:11px 18px;font-weight:800;cursor:pointer;text-decoration:none;font-size:.9rem; }.rx-primary{background:#07587d;color:#fff}.rx-secondary{background:#e2e8f0;color:#334155}.rx-add{background:#e0f2fe;color:#07587d}.rx-check{display:flex;align-items:center;gap:7px;margin-top:10px;font-size:.85rem;color:#475569}.rx-check input{width:auto}
+@media(max-width:760px){.rx-grid,.medicine-row .rx-grid,.profile-strip{grid-template-columns:1fr}.rx-form-card{padding:20px}.rx-field.full{grid-column:auto}}
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="rx-form-page">
+  <div class="rx-form-wrap">
+    <a href="{{ url_for('doctor_patient_detail', patient_id=patient.id) }}" style="color:#07587d;font-weight:700;text-decoration:none;">← Back to patient</a>
+    <form method="post" id="prescriptionForm">
+      <div class="rx-form-card" style="margin-top:18px;">
+        <h1>Create Medicare Prescription</h1>
+        <p class="rx-muted">Patient and doctor details are populated from the authorized medical record. Enter only the clinical information confirmed during the consultation.</p>
+        <div class="profile-strip">
+          <div><label>Doctor</label><span>Dr. {{ doctor.full_name }}</span></div>
+          <div><label>Qualification / Specialty</label><span>{{ doctor.qualification }} · {{ doctor.specialization }}</span></div>
+          <div><label>Patient</label><span>{{ patient.username }} · {{ reg_number }}</span></div>
+          <div><label>Visit</label><span><select name="appointment_id" style="border:0;background:transparent;color:#1e293b;font-weight:600;width:100%;padding:0;">{% for appt in appointments %}<option value="{{ appt.id }}">{{ appt.appointment_date.strftime('%d %b %Y') }} · {{ appt.appointment_time }}</option>{% endfor %}</select></span></div>
+        </div>
+        <div class="rx-grid">
+          <div class="rx-field"><label>Chief Complaint</label><textarea name="chief_complaint" placeholder="Patient's chief complaint"></textarea></div>
+          <div class="rx-field"><label>Present Illness</label><textarea name="present_illness" placeholder="History of present illness"></textarea></div>
+          <div class="rx-field"><label>Clinical Findings</label><textarea name="clinical_findings" placeholder="Findings observed or measured"></textarea></div>
+          <div class="rx-field"><label>Diagnosis</label><textarea name="diagnosis" placeholder="Doctor-confirmed diagnosis"></textarea></div>
+          <div class="rx-field full"><label>Treatment Plan</label><textarea name="treatment_plan" placeholder="Overall treatment plan"></textarea></div>
+          <div class="rx-field full"><label>Doctor's Observations</label><textarea name="clinical_notes" placeholder="Additional observations confirmed during the consultation"></textarea></div>
+        </div>
+      </div>
+
+      <div class="rx-form-card">
+        <h2>💊 Medicines Prescribed</h2>
+        <div id="medicineRows">
+          <div class="medicine-row">
+            <button type="button" class="remove-row" onclick="removeMedicine(this)" aria-label="Remove medicine">×</button>
+            <div class="rx-grid">
+              <div class="rx-field"><label>Medicine Name *</label><input name="medicine_name" required placeholder="e.g. Paracetamol"></div>
+              <div class="rx-field"><label>Generic / Ingredient</label><input name="generic_name" placeholder="Active ingredient"></div>
+              <div class="rx-field"><label>Strength</label><input name="strength" placeholder="500 mg"></div>
+              <div class="rx-field"><label>Dosage</label><input name="dosage" placeholder="1 tablet"></div>
+              <div class="rx-field"><label>Time of Taking</label><input name="time_of_taking" placeholder="Morning / Night"></div>
+              <div class="rx-field"><label>Duration</label><input name="duration" placeholder="5 days"></div>
+              <div class="rx-field full"><label>Instructions</label><input name="instructions" placeholder="After food, with water, etc."></div>
+            </div>
+            <label class="rx-check"><input type="checkbox" name="prescription_required_0"> Prescription required for this medicine</label>
+          </div>
+        </div>
+        <button type="button" class="rx-btn rx-add" onclick="addMedicine()">＋ Add another medicine</button>
+      </div>
+
+      <div class="rx-form-card">
+        <h2>📅 Follow-Up</h2>
+        <div class="rx-grid">
+          <div class="rx-field"><label>Next Follow-Up Date</label><input type="date" name="followup_date"></div>
+          <div class="rx-field full"><label>Follow-Up Instructions</label><textarea name="followup_instructions" placeholder="When to return and what to monitor"></textarea></div>
+        </div>
+        <div class="rx-actions">
+          <button class="rx-btn rx-primary" type="submit">💾 Save Prescription</button>
+          <a class="rx-btn rx-secondary" href="{{ url_for('doctor_patient_detail', patient_id=patient.id) }}">Cancel</a>
+        </div>
+      </div>
+    </form>
+  </div>
+</section>
+{% endblock %}
+{% block extra_scripts %}
+<script>
+let rowIndex = 1;
+function addMedicine() {
+  const first = document.querySelector('.medicine-row');
+  const row = first.cloneNode(true);
+  row.querySelectorAll('input').forEach(input => {
+    if (input.type === 'checkbox') { input.checked = false; input.name = 'prescription_required_' + rowIndex; }
+    else input.value = '';
+  });
+  row.querySelector('button').setAttribute('onclick', 'removeMedicine(this)');
+  document.getElementById('medicineRows').appendChild(row);
+  rowIndex++;
+}
+function removeMedicine(button) {
+  const rows = document.querySelectorAll('.medicine-row');
+  if (rows.length > 1) button.closest('.medicine-row').remove();
+}
+document.getElementById('prescriptionForm').addEventListener('submit', function() {
+  document.querySelectorAll('.medicine-row').forEach((row, index) => {
+    const checkbox = row.querySelector('input[type="checkbox"]');
+    checkbox.name = 'prescription_required_' + index;
+  });
+});
+</script>
+{% endblock %}

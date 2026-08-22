@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Pharmacy Login — Medicare{% endblock %}
+{% block extra_head %}<style>
+.portal-wrap{min-height:78vh;padding:70px 20px;background:linear-gradient(135deg,#eff6ff,#f5f3ff);display:flex;align-items:center}
+.portal-card{max-width:480px;width:100%;margin:auto;background:#fff;padding:42px;border-radius:22px;box-shadow:0 12px 40px #4f46e51a}
+.portal-card h1{margin:0 0 8px;color:#172033}.portal-card p{color:#64748b;margin:0 0 28px}.field{margin:0 0 16px}.field label{display:block;font-weight:700;font-size:.88rem;margin-bottom:6px;color:#334155}.field input{width:100%;padding:12px;border:1px solid #dbe3ef;border-radius:10px;box-sizing:border-box}.primary{width:100%;border:0;border-radius:10px;padding:13px;background:#2563eb;color:#fff;font-weight:800;font-size:1rem;cursor:pointer}.portal-links{display:flex;justify-content:space-between;margin-top:20px;font-size:.88rem;color:#2563eb;font-weight:700}
+</style>{% endblock %}
+{% block content %}<section class="portal-wrap"><div class="portal-card">
+  <div style="font-size:2.5rem">🏥</div><h1>Pharmacy Portal</h1><p>Sign in to manage your verified medicine business.</p>
+  <form method="post"><div class="field"><label>Email or username</label><input type="text" name="identifier" required autocomplete="username"></div><div class="field"><label>Password</label><input type="password" name="password" required autocomplete="current-password"></div><button class="primary">Sign in</button></form>
+  <div class="portal-links"><a href="{{ url_for('seller_registration') }}">Register your pharmacy →</a><a href="{{ url_for('signin') }}">Patient login</a></div>
+</div></section>{% endblock %}

@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}Registration Verification — Medicare{% endblock %}
+{% block extra_head %}
+<style>
+.verification-wrap{min-height:72vh;padding:65px 20px;background:linear-gradient(135deg,#eff6ff,#f5f3ff)}
+.verification-card{max-width:760px;margin:auto;background:#fff;border-radius:22px;padding:42px;box-shadow:0 12px 42px rgba(37,99,235,.12)}
+.verification-icon{width:66px;height:66px;border-radius:18px;background:#dbeafe;color:#2563eb;display:grid;place-items:center;font-size:2rem}
+.verification-card h1{margin:20px 0 8px;color:#172033}.verification-card p{color:#64748b;line-height:1.65}
+.status-pill{display:inline-block;padding:7px 13px;border-radius:999px;background:#dbeafe;color:#1d4ed8;font-size:.82rem;font-weight:800;text-transform:uppercase;letter-spacing:.04em}
+.status-pill.done{background:#dcfce7;color:#166534}.status-pill.flagged{background:#fef3c7;color:#92400e}.status-pill.failed{background:#fee2e2;color:#991b1b}
+.timeline{margin:28px 0;padding:0;list-style:none;border-left:3px solid #dbeafe}.timeline li{padding:0 0 18px 20px;position:relative;color:#64748b}.timeline li:before{content:"";position:absolute;left:-9px;top:1px;width:13px;height:13px;background:#bfdbfe;border-radius:50%;border:3px solid #fff}.timeline li.active{color:#1d4ed8;font-weight:800}.timeline li.active:before{background:#2563eb}
+.documents{border-top:1px solid #e2e8f0;padding-top:20px}.document-row{display:flex;justify-content:space-between;gap:18px;padding:13px 0;border-bottom:1px solid #f1f5f9}.document-row b{color:#334155}.document-row small{display:block;color:#64748b;margin-top:4px}.muted-note{font-size:.85rem;color:#64748b;background:#f8fafc;border-radius:10px;padding:13px;margin-top:20px}
+@media(max-width:600px){.verification-card{padding:28px 20px}.document-row{display:block}.document-row .status-pill{margin-top:8px}}
+</style>
+{% endblock %}
+{% block content %}
+<section class="verification-wrap"><div class="verification-card">
+  <div class="verification-icon">✓</div>
+  <h1 id="verification-title">Registration Successful!</h1>
+  <p id="verification-message">Your {{ 'doctor' if owner_type == 'doctor' else 'seller' }} registration has been submitted successfully. Your documents are now being verified by Medicare AI.</p>
+  <span id="overall-status" class="status-pill">Loading status…</span>
+  <p><strong>Estimated verification time: 2–5 minutes</strong><br>Please keep this page open. The status below is read from the Medicare database.</p>
+  <ul class="timeline">
+    <li id="step-pending">AI Verification Pending</li>
+    <li id="step-processing">AI Processing</li>
+    <li id="step-complete">AI screening result saved</li>
+    <li id="step-admin">Awaiting final administrative approval</li>
+  </ul>
+  <div class="documents"><h3>Submitted documents</h3><div id="document-list"></div></div>
+  <div class="muted-note">AI screening is an assessment for administrative review. It does not determine whether a document is legally authentic. Final approval remains with an authorized Medicare Admin or Super Admin.</div>
+</div></section>
+{% endblock %}
+{% block extra_scripts %}
+<script>
+const initialStatus = {{ payload|tojson }};
+const labels = {pending_ai_review:'AI Verification Pending',ai_processing:'AI Verification: Processing…',requires_admin_review:'Verification Requires Review',ai_failed:'AI screening needs manual review',admin_approved:'Account Approved ✓'};
+function renderStatus(data){
+  const status = data.overall_status || 'pending_ai_review';
+  const pill = document.getElementById('overall-status');
+  pill.textContent = labels[status] || status.replaceAll('_',' ');
+  pill.className = 'status-pill ' + (status === 'admin_approved' ? 'done' : (status === 'requires_admin_review' ? 'flagged' : (status === 'ai_failed' ? 'failed' : '')));
+  document.querySelectorAll('.timeline li').forEach(el=>el.classList.remove('active'));
+  if(status === 'pending_ai_review') document.getElementById('step-pending').classList.add('active');
+  else if(status === 'ai_processing') document.getElementById('step-processing').classList.add('active');
+  else { document.getElementById('step-complete').classList.add('active'); document.getElementById('step-admin').classList.add('active'); }
+  if(status === 'admin_approved'){
+    document.getElementById('verification-title').textContent = 'Account Approved ✓';
+    document.getElementById('verification-message').textContent = 'Your Medicare account has been approved by an authorized administrator.';
+  } else if(status === 'requires_admin_review'){
+    document.getElementById('verification-title').textContent = 'Verification Requires Review';
+    document.getElementById('verification-message').textContent = 'AI screening is complete. Your application is awaiting authorized administrative review.';
+  }
+  const list = document.getElementById('document-list');
+  list.innerHTML = (data.records || []).map(record => {
+    const flags = (record.flags || []).length ? '<small>AI flags: '+record.flags.join(' ')+'</small>' : '<small>No screening flags detected.</small>';
+    return '<div class="document-row"><div><b>'+record.document_type+'</b>'+flags+'</div><span class="status-pill">'+(labels[record.final_status] || labels[record.ai_status] || record.ai_status.replaceAll('_',' '))+'</span></div>';
+  }).join('') || '<p>No documents were attached to this registration.</p>';
+}
+renderStatus(initialStatus);
+async function refreshStatus(){
+  try { const response = await fetch('{{ url_for("verification_status_data") }}', {headers:{'Accept':'application/json'}});
+    if(response.ok) renderStatus(await response.json());
+  } catch (_) {}
+}
+setInterval(refreshStatus, 5000);
+</script>
+{% endblock %}

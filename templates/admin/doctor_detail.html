@@ -112,13 +112,18 @@
       {% for doc in doctor.documents %}
       <div class="doc-card">
         <div class="doc-card-label">{{ doc.doc_label or doc.doc_type }}</div>
+        {% set verification = doc_verifications.get(doc.id) if doc_verifications is defined else None %}
         {% set ext = doc.filename.rsplit('.', 1)[-1].lower() if '.' in doc.filename else '' %}
-        {% if ext in ['jpg','jpeg','png','gif','webp'] %}
-          <img src="{{ url_for('static', filename=doc.file_path) }}" class="doc-thumb" alt="{{ doc.doc_label }}" />
+        {% if ext in ['jpg','jpeg','png','gif','webp'] and verification %}
+          <img src="{{ url_for('admin_ai_verification_document', verification_id=verification.id) }}" class="doc-thumb" alt="{{ doc.doc_label }}" />
         {% else %}
           <div class="doc-no-thumb">📄</div>
         {% endif %}
-        <a href="{{ url_for('static', filename=doc.file_path) }}" target="_blank" class="doc-view-btn">View Document</a>
+           {% if verification %}
+             <a href="{{ url_for('admin_ai_verification_document', verification_id=verification.id) }}" target="_blank" class="doc-view-btn">View Document</a>
+           {% else %}
+             <span class="doc-view-btn" style="background:#94a3b8">No review record</span>
+           {% endif %}
       </div>
       {% endfor %}
     </div>

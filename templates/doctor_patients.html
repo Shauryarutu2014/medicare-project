@@ -86,9 +86,10 @@
         <thead>
           <tr>
             <th>Reg. No.</th>
-            <th>Patient Name</th>
-            <th>Age / Gender</th>
+            <th>Patient Name / Username</th>
+            <th>DOB / Age</th>
             <th>Mobile</th>
+            <th>Email</th>
             <th>Last Visit</th>
             <th>Total Visits</th>
             <th>Status</th>
@@ -99,13 +100,14 @@
           {% for p in patients %}
           <tr>
             <td><span class="reg-tag">{{ p.reg_number }}</span></td>
-            <td><strong>{{ p.name }}</strong></td>
+            <td><strong>{{ p.name }}</strong><br><small style="color:#64748b">@{{ p.username }}</small></td>
             <td>
-              {% if p.age %}{{ p.age }} yrs{% else %}—{% endif %}
-              {% if p.gender != '—' %} · {{ p.gender }}{% endif %}
+              {% if p.dob %}{{ p.dob.strftime('%d %b %Y') }}{% else %}Not provided{% endif %}
+              <br><small>{% if p.age %}{{ p.age }} yrs{% else %}Age not provided{% endif %}</small>
             </td>
             <td>{{ p.mobile }}</td>
-            <td>{{ p.last_visit.strftime('%d %b %Y') }}</td>
+            <td>{{ p.email or 'Not provided' }}</td>
+            <td>{% if p.last_visit %}{{ p.last_visit.strftime('%d %b %Y') }}{% else %}Not recorded{% endif %}</td>
             <td style="text-align:center;font-weight:700;color:#4f46e5;">{{ p.total_visits }}</td>
             <td>
               {% if p.status == 'New' %}

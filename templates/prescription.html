@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ prescription.prescription_number }} — Medicare Health</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;padding:30px;background:#eef1f4;font-family:Arial,Helvetica,sans-serif;color:#20272d}
+    .prescription{width:210mm;min-height:297mm;margin:auto;background:#fff;padding:14mm 15mm 18mm;box-shadow:0 4px 20px rgba(0,0,0,.12)}
+    .header{display:flex;justify-content:space-between;align-items:center;padding-bottom:12px;border-bottom:3px solid #07587d}.brand{display:flex;align-items:center;gap:13px}
+    .logo{width:65px;height:65px;object-fit:contain}.hospital-name{font-size:26px;font-weight:800;color:#07587d;letter-spacing:.3px}.hospital-subtitle{margin-top:4px;font-size:9px;color:#69757c;letter-spacing:.6px}
+    .hospital-contact{max-width:270px;text-align:right;font-size:10px;line-height:1.6;color:#4f5b62}.hospital-contact strong{color:#07587d}
+    .doctor-bar{margin-top:13px;padding:11px 14px;background:#f3f7f9;border-left:5px solid #07587d;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+    .doctor-label,.field-label,.follow-label{display:block;margin-bottom:4px;font-size:8px;color:#78838a;text-transform:uppercase;letter-spacing:.5px}.doctor-value{font-size:13px;font-weight:700;color:#07587d}.doctor-qualification{margin-top:3px;font-size:10px;color:#56636b;font-weight:600}.doctor-right{text-align:right}
+    .section{margin-top:15px}.section-title{margin-bottom:8px;padding-bottom:5px;border-bottom:1px solid #ccd5da;font-size:11px;font-weight:800;color:#07587d;text-transform:uppercase;letter-spacing:.7px}
+    .patient-grid{display:grid;grid-template-columns:1.8fr 1.1fr 1.1fr;gap:7px}.field{min-height:44px;padding:7px 8px;border:1px solid #ccd5da;background:#fff}.field-value{min-height:14px;font-size:10.5px;font-weight:600;color:#20272d}.full-width{grid-column:1/-1}
+    .emergency-box{padding:9px;border:1px solid #ccd5da;background:#fffafa}.emergency-title{margin-bottom:7px;font-size:9px;font-weight:800;color:#a33a3a;text-transform:uppercase}.emergency-grid{display:grid;grid-template-columns:1.5fr 1.3fr 1fr;gap:8px}
+    .clinical-list{display:grid;grid-template-columns:1fr 1fr;gap:8px}.clinical-item{min-height:64px;padding:9px;border:1px solid #ccd5da;background:#fff}.clinical-item.full{grid-column:1/-1}.clinical-label{margin-bottom:6px;font-size:9px;font-weight:800;color:#07587d;text-transform:uppercase;letter-spacing:.3px}.clinical-content{min-height:30px;font-size:10.5px;line-height:1.5;white-space:pre-wrap}
+    .rx-header{display:flex;align-items:center;gap:9px;margin-top:17px}.rx-symbol{font-family:Georgia,serif;font-size:30px;font-weight:bold;color:#07587d}.rx-title{font-size:13px;font-weight:800;color:#07587d;text-transform:uppercase;letter-spacing:.5px}
+    .medicine-table{width:100%;margin-top:7px;border-collapse:collapse;table-layout:fixed}.medicine-table th{padding:8px 5px;background:#07587d;color:#fff;font-size:8px;text-align:left;text-transform:uppercase;letter-spacing:.3px}.medicine-table td{min-height:43px;padding:8px 5px;border:1px solid #ccd5da;font-size:9.5px;vertical-align:top}.medicine-table tbody tr:nth-child(even){background:#f8fafb}.no{width:5%;text-align:center}.medicine{width:27%}.time{width:18%}.dosage{width:15%}.duration{width:14%}.instructions{width:21%}
+    .follow-up{display:grid;grid-template-columns:1fr 2fr;gap:8px}.follow-box{min-height:48px;padding:8px;border:1px solid #ccd5da}.follow-value{font-size:10.5px;font-weight:600;white-space:pre-wrap}.footer{margin-top:18px;padding-top:7px;border-top:1px solid #ccd5da;display:flex;justify-content:space-between;font-size:8px;color:#69747b}.footer strong{color:#07587d}.signature{margin-top:24px;margin-left:auto;width:220px;text-align:center;font-size:9px;color:#20272d}.signature-line{height:28px;border-bottom:1px solid #20272d;margin-bottom:5px}.signature span{color:#69747b}
+    .rx-actions{display:flex;justify-content:center;gap:10px;margin:20px auto}.rx-actions button,.rx-actions a{padding:11px 20px;border:0;border-radius:5px;background:#07587d;color:#fff;font-size:14px;font-weight:700;cursor:pointer;text-decoration:none}.rx-actions .back{background:#64748b}
+    @page{size:A4;margin:0}@media print{body{padding:0;background:#fff}.prescription{width:210mm;min-height:297mm;margin:0;padding:14mm 15mm 18mm;box-shadow:none}.rx-actions{display:none}}
+    @media screen and (max-width:800px){body{padding:10px}.prescription{width:100%;min-height:auto;padding:20px 15px}.header{flex-direction:column;align-items:flex-start;gap:12px}.hospital-contact{text-align:left}.doctor-bar,.patient-grid,.clinical-list,.emergency-grid,.follow-up{grid-template-columns:1fr}.doctor-right{text-align:left}.clinical-item.full{grid-column:auto}.footer{flex-direction:column;gap:5px}.medicine-table{font-size:8px;display:block;overflow-x:auto;white-space:normal;min-width:650px}}
+  </style>
+</head>
+<body>
+  <div class="prescription">
+    <header class="header">
+      <div class="brand">
+        <img src="{{ url_for('static', filename='images/logo2.jpg') }}" alt="Medicare Health Logo" class="logo">
+        <div><div class="hospital-name">Medicare Health</div><div class="hospital-subtitle">DIGITAL HEALTHCARE &amp; MEDICAL SERVICES</div></div>
+      </div>
+      <div class="hospital-contact"><strong>Medicare Health</strong><br>Email: medicareweb2026@gmail.com<br>Digital healthcare &amp; medical services</div>
+    </header>
+
+    <div class="doctor-bar">
+       <div><div class="doctor-label">Doctor Name</div><div class="doctor-value">Dr. {{ doctor.full_name }}</div><div class="doctor-label doctor-qualification">Qualification · Specialization</div><div class="doctor-value doctor-qualification">{{ doctor.qualification or 'Not provided' }} · {{ doctor.specialization or 'Not provided' }}</div></div>
+       <div class="doctor-right"><div class="doctor-label">Registration · Clinic/Hospital</div><div class="doctor-value">{{ doctor.registration_number or 'Not provided' }}</div><div class="doctor-qualification">{{ doctor.hospital_name or 'Not provided' }} · {{ doctor.phone or 'Not provided' }}</div><div class="doctor-qualification">{{ doctor.address or 'Clinic address not provided' }}</div></div>
+    </div>
+
+    <section class="section"><div class="section-title">Patient Information</div><div class="patient-grid">
+       <div class="field"><span class="field-label">Patient Name</span><div class="field-value">{{ patient.full_name or patient.username or 'Not provided' }}</div></div>
+       <div class="field"><span class="field-label">Username</span><div class="field-value">{{ patient.username or 'Not provided' }}</div></div>
+      <div class="field"><span class="field-label">Registration Number</span><div class="field-value">{{ reg_number }}</div></div>
+       <div class="field"><span class="field-label">Date of Birth · Age</span><div class="field-value">{% if patient.dob %}{{ patient.dob.strftime('%d %b %Y') }}{% else %}Not provided{% endif %} · {{ age or 'Not provided' }}</div></div>
+      <div class="field"><span class="field-label">Prescription Number</span><div class="field-value">{{ prescription.prescription_number }}</div></div>
+      <div class="field"><span class="field-label">Prescription Date</span><div class="field-value">{{ prescription.created_at.strftime('%d %b %Y') }}</div></div>
+       <div class="field"><span class="field-label">Gender</span><div class="field-value">{{ patient.gender or 'Not provided' }}</div></div>
+       <div class="field"><span class="field-label">Mobile</span><div class="field-value">{{ patient.mobile or 'Not provided' }}</div></div>
+       <div class="field full-width"><span class="field-label">Address</span><div class="field-value">{{ patient.address or '' }}{% if patient.city %}, {{ patient.city }}{% endif %}{% if patient.district %}, {{ patient.district }}{% endif %}{% if patient.state %} — {{ patient.state }}{% endif %}{% if patient.pincode %} {{ patient.pincode }}{% endif %}{% if not patient.address and not patient.city and not patient.state %}Not provided{% endif %}</div></div>
+       <div class="field full-width"><span class="field-label">Email</span><div class="field-value">{{ patient.email or 'Not provided' }}</div></div>
+    </div></section>
+
+    <section class="section"><div class="section-title">Emergency Contact</div><div class="emergency-box"><div class="emergency-title">Emergency Contact Person</div><div class="emergency-grid">
+       <div class="field"><span class="field-label">Person Name</span><div class="field-value">{{ patient.emergency_contact_name or patient.emergency_contact or 'Not provided' }}</div></div>
+       <div class="field"><span class="field-label">Contact Number</span><div class="field-value">{{ patient.emergency_contact_number or 'Not provided' }}</div></div>
+       <div class="field"><span class="field-label">Relation</span><div class="field-value">{{ patient.emergency_contact_relationship or 'Not provided' }}</div></div>
+    </div></div></section>
+
+    <section class="section"><div class="section-title">Clinical Information</div><div class="clinical-list">
+      <div class="clinical-item"><div class="clinical-label">Chief Complaint</div><div class="clinical-content">{{ prescription.chief_complaint or '—' }}</div></div>
+      <div class="clinical-item"><div class="clinical-label">Present Illness</div><div class="clinical-content">{{ prescription.present_illness or '—' }}</div></div>
+      <div class="clinical-item"><div class="clinical-label">Clinical Findings</div><div class="clinical-content">{{ prescription.clinical_findings or '—' }}</div></div>
+      <div class="clinical-item"><div class="clinical-label">Diagnosis</div><div class="clinical-content">{{ prescription.diagnosis or '—' }}</div></div>
+      <div class="clinical-item full"><div class="clinical-label">Treatment Plan / Clinical Notes</div><div class="clinical-content">{{ prescription.treatment_plan or '—' }}{% if prescription.clinical_notes %}&#10;{{ prescription.clinical_notes }}{% endif %}</div></div>
+    </div></section>
+
+    <div class="rx-header"><div class="rx-symbol">℞</div><div class="rx-title">Medicines Prescribed</div></div>
+    <table class="medicine-table"><thead><tr><th class="no">No.</th><th class="medicine">Medicine / Ingredient / Strength</th><th class="time">Time of Taking</th><th class="dosage">Dosage</th><th class="duration">Duration</th><th class="instructions">Instructions</th></tr></thead><tbody>
+      {% for medicine in prescription.medicines %}<tr><td class="no">{{ loop.index }}</td><td><strong>{{ medicine.medicine_name }}</strong>{% if medicine.generic_name %}<br>{{ medicine.generic_name }}{% endif %}{% if medicine.strength %}<br>{{ medicine.strength }}{% endif %}{% if medicine.prescription_required %}<br><small>Prescription required</small>{% endif %}</td><td>{{ medicine.time_of_taking or '—' }}</td><td>{{ medicine.dosage or '—' }}</td><td>{{ medicine.duration or '—' }}</td><td>{{ medicine.instructions or '—' }}</td></tr>{% endfor %}
+    </tbody></table>
+
+    <section class="section"><div class="section-title">Follow-Up</div><div class="follow-up"><div class="follow-box"><div class="follow-label">Next Follow-Up Date</div><div class="follow-value">{% if prescription.followup_date %}{{ prescription.followup_date.strftime('%d %b %Y') }}{% else %}As advised{% endif %}</div></div><div class="follow-box"><div class="follow-label">Follow-Up Instructions</div><div class="follow-value">{{ prescription.followup_instructions or 'Follow the treatment plan and return if symptoms worsen.' }}</div></div></div></section>
+     <div class="signature"><div class="signature-line"></div><strong>Dr. {{ doctor.full_name }}</strong><br><span>{{ doctor.qualification or 'Not provided' }} · Reg. {{ doctor.registration_number or 'Not provided' }}</span></div>
+     <footer class="footer"><div><strong>Medicare Health</strong> — Digital Healthcare Services</div><div>For medical use only · Issued {{ prescription.created_at.strftime('%d %b %Y') }}</div></footer>
+  </div>
+  <div class="rx-actions"><button onclick="window.print()">🖨 Print / Save as PDF</button>{% if viewer == 'doctor' %}<form method="post" action="{{ url_for('doctor_email_prescription', prescription_id=prescription.id) }}" style="display:inline"><button type="submit">✉ Send by Email</button></form>{% endif %}<a class="back" href="{% if viewer == 'doctor' %}{{ url_for('doctor_patient_detail', patient_id=patient.id) }}{% else %}{{ url_for('my_prescriptions') }}{% endif %}">Back</a></div>
+</body>
+</html>

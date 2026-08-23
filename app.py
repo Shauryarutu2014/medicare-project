@@ -289,8 +289,6 @@ class Doctor(admin_db.Model):
     profile_photo = admin_db.Column(admin_db.String(300), nullable=True)
     password_hash = admin_db.Column(admin_db.String(255), nullable=False)
     status = admin_db.Column(admin_db.String(20), default="pending")  # pending, approved, rejected
-    email_verified = admin_db.Column(admin_db.Boolean, default=False, nullable=False)
-    email_verified_at = admin_db.Column(admin_db.DateTime, nullable=True)
     verification_method = admin_db.Column(admin_db.String(30), default="self_registered", nullable=False)
     ai_verification_status = admin_db.Column(admin_db.String(30), default="pending", nullable=False)
     ai_verification_note = admin_db.Column(admin_db.Text, nullable=True)
@@ -540,8 +538,6 @@ class PharmacyCompany(admin_db.Model):
     business_registration_number = admin_db.Column(admin_db.String(120), nullable=True)
     password_hash = admin_db.Column(admin_db.String(255), nullable=False)
     status = admin_db.Column(admin_db.String(30), default="pending", nullable=False)
-    email_verified = admin_db.Column(admin_db.Boolean, default=False, nullable=False)
-    email_verified_at = admin_db.Column(admin_db.DateTime, nullable=True)
     verification_method = admin_db.Column(admin_db.String(30), default="self_registered", nullable=False)
     ai_verification_status = admin_db.Column(admin_db.String(30), default="pending", nullable=False)
     review_note = admin_db.Column(admin_db.Text, nullable=True)
@@ -1086,15 +1082,11 @@ def migrate_db():
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS emergency_contact_name VARCHAR(100)",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS emergency_contact_relationship VARCHAR(60)",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS emergency_contact_number VARCHAR(20)",
-        "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE",
-        "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMP",
         "ALTER TABLE users ADD COLUMN IF NOT EXISTS verification_method VARCHAR(30) DEFAULT 'self_registered'",
         "ALTER TABLE medicine_orders ADD COLUMN IF NOT EXISTS prescription_id INTEGER REFERENCES prescriptions(id)",
         "ALTER TABLE users DROP CONSTRAINT IF EXISTS users_email_key",
         "ALTER TABLE doctors DROP CONSTRAINT IF EXISTS doctors_email_key",
         "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS username VARCHAR(120)",
-        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE",
-        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMP",
         "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS verification_method VARCHAR(30) DEFAULT 'self_registered'",
         "ALTER TABLE doctor_documents ADD COLUMN IF NOT EXISTS verification_status VARCHAR(30) DEFAULT 'pending'",
         "ALTER TABLE doctor_documents ADD COLUMN IF NOT EXISTS ai_status VARCHAR(30) DEFAULT 'pending_ai_review'",
@@ -1104,8 +1096,6 @@ def migrate_db():
         "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS verification_completed_at TIMESTAMP",
         "ALTER TABLE pharmacy_companies DROP CONSTRAINT IF EXISTS pharmacy_companies_email_key",
         "ALTER TABLE pharmacy_companies ADD COLUMN IF NOT EXISTS username VARCHAR(120)",
-        "ALTER TABLE pharmacy_companies ADD COLUMN IF NOT EXISTS email_verified BOOLEAN DEFAULT FALSE",
-        "ALTER TABLE pharmacy_companies ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMP",
         "ALTER TABLE pharmacy_companies ADD COLUMN IF NOT EXISTS verification_method VARCHAR(30) DEFAULT 'self_registered'",
         "ALTER TABLE pharmacy_companies ADD COLUMN IF NOT EXISTS ai_verification_status VARCHAR(30) DEFAULT 'pending'",
         "ALTER TABLE pharmacy_documents ADD COLUMN IF NOT EXISTS ai_status VARCHAR(30) DEFAULT 'pending_ai_review'",
@@ -1118,9 +1108,6 @@ def migrate_db():
         "ALTER TABLE medicine_products ADD COLUMN IF NOT EXISTS photo_path VARCHAR(500) DEFAULT ''",
         # Backfill reg_number for users registered before this migration
         "UPDATE users SET reg_number = 'MED' || LPAD(id::text, 6, '0') WHERE reg_number IS NULL",
-        "UPDATE users SET email_verified = TRUE, email_verified_at = COALESCE(email_verified_at, created_at), verification_method = COALESCE(verification_method, 'legacy') WHERE email_verified IS NULL",
-        "UPDATE doctors SET email_verified = TRUE, email_verified_at = COALESCE(email_verified_at, created_at), verification_method = COALESCE(verification_method, 'legacy') WHERE email_verified IS NULL",
-        "UPDATE pharmacy_companies SET email_verified = TRUE, email_verified_at = COALESCE(email_verified_at, created_at), verification_method = COALESCE(verification_method, 'legacy') WHERE email_verified IS NULL",
     ]
     for sql in migrations:
         try:
@@ -1153,8 +1140,8 @@ ADMIN_USERS = {
 }
 # Admin display names (shown in the hidden admin panel)
 ADMIN_DISPLAY = {
-    "shauryagadekar_admin2026": "Shaurya Gadekar",
-    "harshthakre_admin2026":    "Harsh Thakre",
+    "shauryagadekar_admin2026": "Shaurya Nitin Gadekar",
+    "harshthakre_admin2026":    "Harsh Sanjay Thakre",
 }
 def get_db():
     return psycopg2.connect(
@@ -1741,9 +1728,7 @@ def signup():
                 (f"MED{new_id:06d}", new_id)
             )
             conn.commit()
-            _send_verification("user", new_id, email, "registration")
-            admin_db.session.commit()
-            flash("Account created. Please verify your email before signing in.", "success")
+            flash("Account created successfully. You can now sign in.", "success")
             return redirect(url_for("signin"))
 
         except Exception as e:
@@ -1799,11 +1784,6 @@ def signin():
             return redirect(url_for("signin"))
 
         if user and check_password_hash(user["password_hash"], password):
-            if not user.get("email_verified"):
-                flash("Please verify your email before signing in. You can request a new link below.", "warning")
-                session["pending_verification_type"] = "user"
-                session["pending_verification_id"] = user["id"]
-                return redirect(url_for("resend_verification"))
             session.clear()
             session["user_id"] = user["id"]
             session["username"] = user["username"]
@@ -1821,56 +1801,6 @@ def signin():
     return render_template("signin.html", captcha=session["captcha_question"])
 
 
-@app.route("/verify-email/<token>")
-def verify_email(token):
-    record = admin_db.session.query(AccountToken).filter_by(
-        token_hash=_token_digest(token), purpose="registration", used_at=None
-    ).first()
-    if not record or record.expires_at < datetime.utcnow():
-        flash("This verification link is invalid or has expired.", "danger")
-        return redirect(url_for("signin"))
-    _set_email_verified(record.owner_type, record.owner_id, "self_registered")
-    record.used_at = datetime.utcnow()
-    admin_db.session.commit()
-    flash("Email Verified. You can now continue to your Medicare account.", "success")
-    return redirect({
-        "doctor": "doctor_login", "seller": "seller_login", "user": "signin"
-    }.get(record.owner_type, "signin"))
-
-
-@app.route("/resend-verification", methods=["GET", "POST"])
-def resend_verification():
-    if request.method == "POST":
-        owner_type = request.form.get("owner_type", "").strip()
-        owner_id = request.form.get("owner_id", type=int)
-        email = request.form.get("email", "").strip().lower()
-        account = _account_for_type(owner_type, owner_id) if owner_type and owner_id else None
-        if account and _email_is_verified(owner_type, account):
-            flash("This email is already verified.", "info")
-            return redirect(url_for("signin"))
-        if account and email and _account_email(owner_type, account).lower() == email:
-            recent = admin_db.session.query(AccountToken).filter(
-                AccountToken.owner_type == owner_type,
-                AccountToken.owner_id == owner_id,
-                AccountToken.purpose == "registration",
-                AccountToken.created_at >= datetime.utcnow() - timedelta(minutes=10),
-            ).first()
-            if recent:
-                flash("Please wait a few minutes before requesting another verification email.", "warning")
-            else:
-                _send_verification(owner_type, owner_id, email, "registration")
-                admin_db.session.commit()
-                flash("If the account is eligible, a verification email has been sent.", "success")
-        else:
-            flash("If the account is eligible, a verification email has been sent.", "success")
-        return redirect(url_for("resend_verification"))
-    return render_template(
-        "resend_verification.html",
-        owner_type=request.args.get("owner_type", session.get("pending_verification_type", "user")),
-        owner_id=request.args.get("owner_id", session.get("pending_verification_id", "")),
-    )
-
-
 def _change_email_for_session(owner_type, owner_id, new_email):
     new_email = new_email.strip().lower()
     if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", new_email):
@@ -1878,43 +1808,16 @@ def _change_email_for_session(owner_type, owner_id, new_email):
     account = _account_for_type(owner_type, owner_id)
     if not account:
         return "Account not found."
-    old_email = _account_email(owner_type, account)
-    admin_db.session.query(PendingEmailChange).filter_by(
-        owner_type=owner_type, owner_id=owner_id, verified_at=None
-    ).delete(synchronize_session=False)
-    raw = _issue_account_token(owner_type, owner_id, new_email, "email_change", new_email=new_email)
-    admin_db.session.add(PendingEmailChange(
-        owner_type=owner_type, owner_id=owner_id, old_email=old_email,
-        new_email=new_email, token_hash=_token_digest(raw),
-        expires_at=datetime.utcnow() + timedelta(minutes=60),
-    ))
-    link = _verification_link(raw, "email_change")
-    _send_account_email(
-        new_email, "Verify your new Medicare email", "email_change",
-        f'<p>Confirm this email change for your Medicare account.</p><p><a href="{link}">Verify Email</a></p>',
-        f"Verify Email: {link}",
-    )
+    if owner_type == "user":
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("UPDATE users SET email=%s WHERE id=%s", (new_email, owner_id))
+        conn.commit()
+        cur.close()
+        conn.close()
+    else:
+        account.email = new_email
     return None
-
-
-@app.route("/verify-email-change/<token>")
-def verify_email_change(token):
-    token_hash = _token_digest(token)
-    record = admin_db.session.query(AccountToken).filter_by(
-        token_hash=token_hash, purpose="email_change", used_at=None
-    ).first()
-    pending = admin_db.session.query(PendingEmailChange).filter_by(token_hash=token_hash, verified_at=None).first()
-    if not record or not pending or record.expires_at < datetime.utcnow() or pending.expires_at < datetime.utcnow():
-        flash("This email-change link is invalid or has expired. Your old email remains active.", "danger")
-        return redirect(url_for("index"))
-    _set_email_verified(record.owner_type, record.owner_id, "self_registered", pending.new_email)
-    pending.verified_at = datetime.utcnow()
-    record.used_at = datetime.utcnow()
-    admin_db.session.commit()
-    flash("Email changed and verified successfully.", "success")
-    return redirect(url_for({
-        "doctor": "doctor_login", "seller": "seller_login", "user": "signin"
-    }.get(record.owner_type, "signin")))
 
 
 @app.route("/forgot-password", methods=["GET", "POST"])
@@ -1983,7 +1886,7 @@ def user_change_email():
             flash(error, "danger")
         else:
             admin_db.session.commit()
-            flash("Verification sent. Your current email stays active until the new one is verified.", "success")
+            flash("Email updated successfully.", "success")
             return redirect(url_for("patient_profile"))
     return render_template("change_email.html", account_type="user")
 
@@ -3741,8 +3644,8 @@ def admin_create_account():
             if account_type == "user":
                 conn = get_db(); cur = conn.cursor()
                 cur.execute(
-                    """INSERT INTO users (username, full_name, email, password_hash, email_verified,
-                       email_verified_at, verification_method) VALUES (%s,%s,%s,%s,TRUE,NOW(),'admin_created') RETURNING id""",
+                    """INSERT INTO users (username, full_name, email, password_hash)
+                       VALUES (%s,%s,%s,%s) RETURNING id""",
                     (username, request.form.get("full_name", "").strip() or username,
                      email, generate_password_hash(password)),
                 )
@@ -3767,8 +3670,7 @@ def admin_create_account():
                     city=request.form.get("city").strip(), address=request.form.get("address").strip(),
                     phone=request.form.get("phone").strip(), email=email,
                     password_hash=_bcrypt.hashpw(password.encode(), _bcrypt.gensalt()).decode(),
-                    status="pending", email_verified=True, email_verified_at=datetime.utcnow(),
-                    verification_method="admin_created",
+                    status="pending",
                 )
                 admin_db.session.add(created_obj); admin_db.session.flush(); created = created_obj.id
             else:
@@ -3790,8 +3692,7 @@ def admin_create_account():
                     license_expiry_date=_marketplace_date(request.form.get("license_expiry_date")),
                     gst_number=request.form.get("gst_number", "").strip() or None,
                     password_hash=_bcrypt.hashpw(password.encode(), _bcrypt.gensalt()).decode(),
-                    status="pending", email_verified=True, email_verified_at=datetime.utcnow(),
-                    verification_method="admin_created",
+                    status="pending",
                 )
                 admin_db.session.add(created_obj); admin_db.session.flush(); created = created_obj.id
             admin_db.session.add(AccountCreationAudit(
@@ -3800,7 +3701,7 @@ def admin_create_account():
                 creation_method="admin_created",
             ))
             admin_db.session.commit()
-            flash("Account created with verified email. Professional or seller review is still required.", "success")
+            flash("Account created successfully. Professional or seller review is still required.", "success")
             return redirect(url_for("admin_create_account"))
         except Exception as exc:
             admin_db.session.rollback()
@@ -3827,13 +3728,21 @@ def admin_change_account_email(account_type, account_id):
     if not account:
         abort(404)
     old_email = _account_email(account_type, account)
-    _set_email_verified(account_type, account_id, "admin_created", new_email)
+    if account_type == "user":
+        conn = get_db()
+        cur = conn.cursor()
+        cur.execute("UPDATE users SET email=%s WHERE id=%s", (new_email, account_id))
+        conn.commit()
+        cur.close()
+        conn.close()
+    else:
+        account.email = new_email
     admin_db.session.add(AccountAuditLog(
         admin_id=session["admin_id"], action="admin_email_change", account_type=account_type,
         account_id=account_id, old_value=old_email, new_value=new_email,
     ))
     admin_db.session.commit()
-    flash("Email changed and marked verified by admin.", "success")
+    flash("Email updated successfully.", "success")
     return redirect(request.referrer or url_for("admin_dashboard"))
 
 
@@ -4556,52 +4465,6 @@ def _account_email(owner_type, account):
     return account["email"] if owner_type == "user" else account.email
 
 
-def _verification_link(raw_token, purpose):
-    endpoint = "verify_email_change" if purpose == "email_change" else "verify_email"
-    return url_for(endpoint, token=raw_token, _external=True)
-
-
-def _send_verification(owner_type, owner_id, email, purpose="registration", new_email=None):
-    raw = _issue_account_token(owner_type, owner_id, new_email or email, purpose, new_email=new_email)
-    link = _verification_link(raw, purpose)
-    subject = "Verify your Medicare email" if purpose == "registration" else "Verify your new Medicare email"
-    body = (
-        "<p>Use the secure button below to continue your Medicare account workflow.</p>"
-        f'<p><a href="{link}" style="display:inline-block;padding:12px 18px;background:#2563eb;color:white;border-radius:8px;text-decoration:none">Verify Email</a></p>'
-        "<p>This link expires in 60 minutes and can only be used once.</p>"
-    )
-    _send_account_email(email, subject, purpose, body, f"Verify Email: {link}")
-    return link
-
-
-def _set_email_verified(owner_type, owner_id, method="self_registered", email=None):
-    now = datetime.utcnow()
-    if owner_type == "user":
-        conn = get_db()
-        cur = conn.cursor()
-        if email is None:
-            cur.execute("UPDATE users SET email_verified=TRUE, email_verified_at=%s, verification_method=%s WHERE id=%s", (now, method, owner_id))
-        else:
-            cur.execute("UPDATE users SET email=%s, email_verified=TRUE, email_verified_at=%s, verification_method=%s WHERE id=%s", (email, now, method, owner_id))
-        conn.commit()
-        cur.close()
-        conn.close()
-        return
-    account = _account_for_type(owner_type, owner_id)
-    if account:
-        if email is not None:
-            account.email = email
-        account.email_verified = True
-        account.email_verified_at = now
-        account.verification_method = method
-
-
-def _email_is_verified(owner_type, account):
-    if owner_type == "user":
-        return bool(account and account.get("email_verified"))
-    return bool(account and account.email_verified)
-
-
 def _account_identifier(account_type, account):
     if account_type == "user":
         return account["username"]
@@ -5273,8 +5136,6 @@ def doctor_signup():
             profile_photo=profile_photo_path,
             password_hash=pw_hash,
             status="pending",
-             email_verified=False,
-             verification_method="self_registered",
             dob=dob,
             upi_id=upi_id or None,
             bank_account_holder=bank_account_holder or None,
@@ -5318,9 +5179,6 @@ def doctor_signup():
         generate_auto_slots(doctor)
         admin_db.session.commit()
         _queue_owner_verifications("doctor", doctor.id)
-        _send_verification("doctor", doctor.id, email, "registration")
-        admin_db.session.commit()
-
         session["registration_verification"] = {"owner_type": "doctor", "owner_id": doctor.id}
         return redirect(url_for("verification_status"))
 
@@ -5353,12 +5211,6 @@ def doctor_login():
             flash("Invalid password.", "danger")
             return redirect(url_for("doctor_login"))
 
-        if not doctor.email_verified:
-            session["pending_verification_type"] = "doctor"
-            session["pending_verification_id"] = doctor.id
-            flash("Please verify your email before signing in.", "warning")
-            return redirect(url_for("resend_verification", owner_type="doctor", owner_id=doctor.id))
-
         if doctor.status == "pending":
             flash("Your account is pending admin approval. Please check back later.", "warning")
             return redirect(url_for("doctor_login"))
@@ -5386,7 +5238,7 @@ def doctor_change_email():
             flash(error, "danger")
         else:
             admin_db.session.commit()
-            flash("Verification sent. Your current email stays active until the new one is verified.", "success")
+            flash("Email updated successfully.", "success")
             return redirect(url_for("doctor_dashboard"))
     return render_template("change_email.html", account_type="doctor")
 
@@ -7187,8 +7039,6 @@ def seller_registration():
             business_registration_number=form.get("business_registration_number", "").strip() or None,
             password_hash=_bcrypt.hashpw(form.get("password").encode(), _bcrypt.gensalt()).decode(),
             status="pending",
-             email_verified=False,
-             verification_method="self_registered",
         )
         admin_db.session.add(seller)
         admin_db.session.flush()
@@ -7255,8 +7105,6 @@ def seller_registration():
         _marketplace_audit("seller_submitted", "seller", seller.id)
         admin_db.session.commit()
         _queue_owner_verifications("seller", seller.id)
-        _send_verification("seller", seller.id, seller.email, "registration")
-        admin_db.session.commit()
         session["registration_verification"] = {"owner_type": "seller", "owner_id": seller.id}
         return redirect(url_for("verification_status"))
     return render_template("seller_registration.html", form={})
@@ -7278,11 +7126,12 @@ def seller_login():
         if seller.status == "suspended":
             flash("This pharmacy account is suspended. Contact Medicare support.", "danger")
             return redirect(url_for("seller_login"))
-        if not seller.email_verified:
-            session["pending_verification_type"] = "seller"
-            session["pending_verification_id"] = seller.id
-            flash("Please verify your email before signing in.", "warning")
-            return redirect(url_for("resend_verification", owner_type="seller", owner_id=seller.id))
+        if seller.status == "pending":
+            flash("Your pharmacy account is pending admin approval. Please check back later.", "warning")
+            return redirect(url_for("seller_login"))
+        if seller.status == "rejected":
+            flash("Your pharmacy registration has been rejected. Please contact support.", "danger")
+            return redirect(url_for("seller_login"))
         session.clear()
         session["seller_id"] = seller.id
         session["seller_name"] = seller.company_name
@@ -7299,7 +7148,7 @@ def seller_change_email():
             flash(error, "danger")
         else:
             admin_db.session.commit()
-            flash("Verification sent. Your current email stays active until the new one is verified.", "success")
+            flash("Email updated successfully.", "success")
             return redirect(url_for("seller_dashboard"))
     return render_template("change_email.html", account_type="seller")
 

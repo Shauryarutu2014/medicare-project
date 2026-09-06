@@ -57,9 +57,9 @@ app.secret_key = os.environ.get("SESSION_SECRET", "medicare-dev-secret-key-2024"
 # DATABASE_URL is supplied by the environment (use a Secret for external DBs).
 # Do not add a fallback here: starting against an unintended database could
 # expose or modify the wrong application's data.
-DATABASE_URL = os.environ.get("postgresql+psycopg2://medicare:pMtKL2WDNW3OLTRw3nRwn5p0BfVvitQW@dpg-d9s0fff40ujc73ccm14g-a.virginia-postgres.render.com:5432/medicare_gfdx?sslmode=require")
+DATABASE_URL = os.environ.get("postgresql+psycopg2://medicare_user:yC1TAL61d7zzJrul1nsdZshWdr4NrC7V@dpg-daegchmq1p3s7397p9gg-a.virginia-postgres.render.com/medicare_user")
 
-app.config["SQLALCHEMY_DATABASE_URI"] = "postgresql+psycopg2://medicare:pMtKL2WDNW3OLTRw3nRwn5p0BfVvitQW@dpg-d9s0fff40ujc73ccm14g-a.virginia-postgres.render.com:5432/medicare_gfdx?sslmode=require"
+app.config["SQLALCHEMY_DATABASE_URI"] = "postgresql+psycopg2://medicare_user:yC1TAL61d7zzJrul1nsdZshWdr4NrC7V@dpg-daegchmq1p3s7397p9gg-a.virginia-postgres.render.com:5432/medicare_user?sslmode=require"
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
     "pool_pre_ping": True,          # detect stale connections before use
@@ -1145,10 +1145,10 @@ ADMIN_DISPLAY = {
 }
 def get_db():
     return psycopg2.connect(
-        host="dpg-d9s0fff40ujc73ccm14g-a.virginia-postgres.render.com",
-        database="medicare_gfdx",
-        user="medicare",
-        password="pMtKL2WDNW3OLTRw3nRwn5p0BfVvitQW",
+        host="dpg-daegchmq1p3s7397p9gg-a.virginia-postgres.render.com",
+        database="medicare_user",
+        user="medicare_user",
+        password="yC1TAL61d7zzJrul1nsdZshWdr4NrC7V",
         port="5432",
         sslmode="require"
     )

@@ -36,7 +36,7 @@
 
     <div class="doctor-bar">
        <div><div class="doctor-label">Doctor Name</div><div class="doctor-value">Dr. {{ doctor.full_name }}</div><div class="doctor-label doctor-qualification">Qualification · Specialization</div><div class="doctor-value doctor-qualification">{{ doctor.qualification or 'Not provided' }} · {{ doctor.specialization or 'Not provided' }}</div></div>
-       <div class="doctor-right"><div class="doctor-label">Registration · Clinic/Hospital</div><div class="doctor-value">{{ doctor.registration_number or 'Not provided' }}</div><div class="doctor-qualification">{{ doctor.hospital_name or 'Not provided' }} · {{ doctor.phone or 'Not provided' }}</div><div class="doctor-qualification">{{ doctor.address or 'Clinic address not provided' }}</div></div>
+       <div class="doctor-right"><div class="doctor-label">Professional Registration · Clinic/Hospital</div><div class="doctor-value">{{ doctor.professional_registration_number or doctor.registration_number or 'Not provided' }}</div><div class="doctor-qualification">{{ doctor.hospital_name or 'Not provided' }} · {{ doctor.phone or 'Not provided' }}</div><div class="doctor-qualification">{{ doctor.address or 'Clinic address not provided' }}</div></div>
     </div>
 
     <section class="section"><div class="section-title">Patient Information</div><div class="patient-grid">
@@ -72,7 +72,7 @@
     </tbody></table>
 
     <section class="section"><div class="section-title">Follow-Up</div><div class="follow-up"><div class="follow-box"><div class="follow-label">Next Follow-Up Date</div><div class="follow-value">{% if prescription.followup_date %}{{ prescription.followup_date.strftime('%d %b %Y') }}{% else %}As advised{% endif %}</div></div><div class="follow-box"><div class="follow-label">Follow-Up Instructions</div><div class="follow-value">{{ prescription.followup_instructions or 'Follow the treatment plan and return if symptoms worsen.' }}</div></div></div></section>
-     <div class="signature"><div class="signature-line"></div><strong>Dr. {{ doctor.full_name }}</strong><br><span>{{ doctor.qualification or 'Not provided' }} · Reg. {{ doctor.registration_number or 'Not provided' }}</span></div>
+      <div class="signature"><div class="signature-line"></div><strong>Dr. {{ doctor.full_name }}</strong><br><span>{{ doctor.qualification or 'Not provided' }} · Reg. {{ doctor.professional_registration_number or doctor.registration_number or 'Not provided' }}</span></div>
      <footer class="footer"><div><strong>Medicare Health</strong> — Digital Healthcare Services</div><div>For medical use only · Issued {{ prescription.created_at.strftime('%d %b %Y') }}</div></footer>
   </div>
   <div class="rx-actions"><button onclick="window.print()">🖨 Print / Save as PDF</button>{% if viewer == 'doctor' %}<form method="post" action="{{ url_for('doctor_email_prescription', prescription_id=prescription.id) }}" style="display:inline"><button type="submit">✉ Send by Email</button></form>{% endif %}<a class="back" href="{% if viewer == 'doctor' %}{{ url_for('doctor_patient_detail', patient_id=patient.id) }}{% else %}{{ url_for('my_prescriptions') }}{% endif %}">Back</a></div>

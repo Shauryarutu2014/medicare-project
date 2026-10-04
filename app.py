@@ -27,8 +27,12 @@ from flask import (
     session, flash, Response, jsonify, send_file, abort
 )
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
+from wellness_data import QUIZ_QUESTIONS, WELLNESS_ARTICLES, WELLNESS_CATEGORIES
+from wellness_routes import register_wellness_routes
+
 
 try:
     from webauthn import (
@@ -54,9 +58,8 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("SESSION_SECRET", "medicare-dev-secret-key-2024")
 
 # ── PostgreSQL database ────────────────────────────────────────────────────────
-# DATABASE_URL is supplied by the environment (use a Secret for external DBs).
-# Do not add a fallback here: starting against an unintended database could
-# expose or modify the wrong application's data.
+# Use a rotated development database connection stored as MEDICARE_DATABASE_URL.
+# Do not fall back to a database embedded in imported source code.
 DATABASE_URL = os.environ.get("postgresql+psycopg2://medicare_user:yC1TAL61d7zzJrul1nsdZshWdr4NrC7V@dpg-daegchmq1p3s7397p9gg-a.virginia-postgres.render.com/medicare_user")
 
 app.config["SQLALCHEMY_DATABASE_URI"] = "postgresql+psycopg2://medicare_user:yC1TAL61d7zzJrul1nsdZshWdr4NrC7V@dpg-daegchmq1p3s7397p9gg-a.virginia-postgres.render.com:5432/medicare_user?sslmode=require"
@@ -77,6 +80,17 @@ os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
 os.makedirs(app.config["DOCS_FOLDER"], exist_ok=True)
 os.makedirs(app.config["PHARMACY_DOCS_FOLDER"], exist_ok=True)
 os.makedirs(app.config["MEDICINE_PHOTOS_FOLDER"], exist_ok=True)
+
+
+@app.before_request
+def protect_private_doctor_documents():
+    """Keep uploaded professional documents behind their authenticated review routes."""
+    if request.endpoint == "static":
+        filename = (request.view_args or {}).get("filename", "").replace("\\", "/").lstrip("/")
+        if filename.startswith("uploads/doctor_docs/"):
+            abort(404)
+
+
 admin_db = SQLAlchemy(app)
 
 # ── Admin Panel Models ─────────────────────────────────────────────────────────
@@ -271,7 +285,14 @@ class Doctor(admin_db.Model):
     __tablename__ = "doctors"
     id = admin_db.Column(admin_db.Integer, primary_key=True)
     full_name = admin_db.Column(admin_db.String(150), nullable=False)
-    registration_number = admin_db.Column(admin_db.String(100), unique=True, nullable=False)
+    # Keep registration_number as a compatibility alias for older Medicare
+    # features. New registrations also store the canonical value below.
+    registration_number = admin_db.Column(admin_db.String(150), nullable=False)
+    profession = admin_db.Column(admin_db.String(120), nullable=True)
+    national_regulatory_authority = admin_db.Column(admin_db.String(160), nullable=True)
+    state_or_ut = admin_db.Column(admin_db.String(100), nullable=True)
+    state_registration_council = admin_db.Column(admin_db.String(180), nullable=True)
+    professional_registration_number = admin_db.Column(admin_db.String(150), nullable=True)
     qualification = admin_db.Column(admin_db.String(200), nullable=False)
     specialization = admin_db.Column(admin_db.String(150), nullable=False)
     hospital_name = admin_db.Column(admin_db.String(200), nullable=False)
@@ -332,6 +353,18 @@ class Doctor(admin_db.Model):
             [a for a in self.appointments if a.appointment_date < today],
             key=lambda x: x.appointment_date, reverse=True
         )
+
+
+def _doctor_registration_exists(authority, state_or_ut, council, registration_number, exclude_id=None):
+    query = admin_db.session.query(Doctor.id).filter(
+        admin_db.func.lower(admin_db.func.btrim(Doctor.national_regulatory_authority)) == authority.strip().lower(),
+        admin_db.func.lower(admin_db.func.btrim(Doctor.state_or_ut)) == state_or_ut.strip().lower(),
+        admin_db.func.lower(admin_db.func.btrim(Doctor.state_registration_council)) == council.strip().lower(),
+        admin_db.func.lower(admin_db.func.btrim(Doctor.professional_registration_number)) == registration_number.strip().lower(),
+    )
+    if exclude_id is not None:
+        query = query.filter(Doctor.id != exclude_id)
+    return query.first() is not None
 
 
 class Appointment(admin_db.Model):
@@ -508,6 +541,47 @@ class PrescriptionMedicine(admin_db.Model):
     duration = admin_db.Column(admin_db.String(100), nullable=True)
     instructions = admin_db.Column(admin_db.Text, nullable=True)
     prescription_required = admin_db.Column(admin_db.Boolean, default=False, nullable=False)
+
+
+# ── Wellness education ────────────────────────────────────────────────────────
+class WellnessCategory(admin_db.Model):
+    __tablename__ = "wellness_categories"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    name = admin_db.Column(admin_db.String(80), unique=True, nullable=False)
+    slug = admin_db.Column(admin_db.String(90), unique=True, nullable=False)
+    icon = admin_db.Column(admin_db.String(12), nullable=False, default="📚")
+    articles = admin_db.relationship("WellnessArticle", backref="wellness_category", lazy=True)
+
+
+class WellnessArticle(admin_db.Model):
+    __tablename__ = "wellness_articles"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    category_id = admin_db.Column(
+        admin_db.Integer, admin_db.ForeignKey("wellness_categories.id"), nullable=False
+    )
+    title = admin_db.Column(admin_db.String(180), nullable=False)
+    summary = admin_db.Column(admin_db.String(360), nullable=False)
+    body = admin_db.Column(admin_db.Text, nullable=False)
+    created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = admin_db.Column(
+        admin_db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
+    )
+
+
+class WellnessQuizQuestion(admin_db.Model):
+    __tablename__ = "wellness_quiz_questions"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    quiz_category = admin_db.Column(admin_db.String(50), nullable=False, index=True)
+    question = admin_db.Column(admin_db.Text, nullable=False)
+    options = admin_db.Column(admin_db.JSON, nullable=False)
+    correct_index = admin_db.Column(admin_db.Integer, nullable=False)
+    explanation = admin_db.Column(admin_db.Text, nullable=False)
+    is_active = admin_db.Column(admin_db.Boolean, default=True, nullable=False)
+
+
+class WellnessSeedState(admin_db.Model):
+    __tablename__ = "wellness_seed_state"
+    key = admin_db.Column(admin_db.String(80), primary_key=True)
 
 
 # ── Medicine Marketplace / Pharmacy Portal Models ─────────────────────────────
@@ -986,6 +1060,50 @@ def seed_admin_panel():
     admin_db.session.commit()
 
 
+def seed_wellness_content():
+    """Add educational starter content without replacing administrator edits."""
+    seed_key = "wellness-starter-content-v1"
+    if admin_db.session.get(WellnessSeedState, seed_key):
+        return
+    categories_by_slug = {}
+    for name, slug, icon in WELLNESS_CATEGORIES:
+        category = WellnessCategory.query.filter_by(slug=slug).first()
+        if category is None:
+            category = WellnessCategory(name=name, slug=slug, icon=icon)
+            admin_db.session.add(category)
+            admin_db.session.flush()
+        categories_by_slug[slug] = category
+
+    for title, category_slug, summary, body in WELLNESS_ARTICLES:
+        existing = WellnessArticle.query.filter_by(title=title).first()
+        if existing is None:
+            category = categories_by_slug.get(category_slug)
+            if category:
+                admin_db.session.add(WellnessArticle(
+                    category_id=category.id, title=title, summary=summary, body=body
+                ))
+
+    for quiz_category, questions in QUIZ_QUESTIONS.items():
+        for question_index, (question, options, correct_index, explanation) in enumerate(questions):
+            existing = WellnessQuizQuestion.query.filter_by(
+                quiz_category=quiz_category, question=question
+            ).first()
+            if existing is None:
+                seeded_options = list(options)
+                answer = seeded_options.pop(correct_index)
+                seeded_answer_index = question_index % len(options)
+                seeded_options.insert(seeded_answer_index, answer)
+                admin_db.session.add(WellnessQuizQuestion(
+                    quiz_category=quiz_category,
+                    question=question,
+                    options=seeded_options,
+                    correct_index=seeded_answer_index,
+                    explanation=explanation,
+                ))
+    admin_db.session.add(WellnessSeedState(key=seed_key))
+    admin_db.session.commit()
+
+
 class AdminPaginator:
     def __init__(self, items, page, per_page, total):
         self.items = items
@@ -1057,6 +1175,32 @@ def migrate_db():
         "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS dob DATE",
         "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS upi_id VARCHAR(100)",
         "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS bank_account_holder VARCHAR(150)",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS profession VARCHAR(120)",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS national_regulatory_authority VARCHAR(160)",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS state_or_ut VARCHAR(100)",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS state_registration_council VARCHAR(180)",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS professional_registration_number VARCHAR(150)",
+        "ALTER TABLE doctors DROP CONSTRAINT IF EXISTS doctors_registration_number_key",
+        "DROP INDEX IF EXISTS doctors_registration_number_key",
+        "ALTER TABLE doctors ALTER COLUMN registration_number TYPE VARCHAR(150)",
+        """UPDATE doctors
+           SET professional_registration_number = registration_number
+           WHERE professional_registration_number IS NULL AND registration_number IS NOT NULL""",
+        """CREATE UNIQUE INDEX IF NOT EXISTS doctors_regulatory_registration_unique
+           ON doctors (
+               lower(btrim(national_regulatory_authority)),
+               lower(btrim(state_or_ut)),
+               lower(btrim(state_registration_council)),
+               lower(btrim(professional_registration_number))
+           )
+           WHERE national_regulatory_authority IS NOT NULL
+             AND btrim(national_regulatory_authority) <> ''
+             AND state_or_ut IS NOT NULL
+             AND btrim(state_or_ut) <> ''
+             AND state_registration_council IS NOT NULL
+             AND btrim(state_registration_council) <> ''
+             AND professional_registration_number IS NOT NULL
+             AND btrim(professional_registration_number) <> ''""",
         "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS payment_status VARCHAR(20) DEFAULT 'Pending'",
         "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMP",
         "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS reason_for_visit TEXT",
@@ -1126,6 +1270,7 @@ def migrate_db():
 with app.app_context():
     admin_db.create_all()
     seed_admin_panel()
+    seed_wellness_content()
 
 
 
@@ -3620,6 +3765,12 @@ def admin_webauthn_remove():
 
 # ── Superadmin panel ───────────────────────────────────────────────────────────
 
+def _render_admin_create_account_form(form):
+    return render_template(
+        "admin/create_account.html",
+        form=form,
+    )
+
 @app.route("/admin/accounts/create", methods=["GET", "POST"])
 @admin_panel_login_required
 def admin_create_account():
@@ -5787,7 +5938,9 @@ def admin_doctors():
         query = query.filter(
             (Doctor.full_name.ilike(f"%{search}%")) |
             (Doctor.email.ilike(f"%{search}%")) |
-            (Doctor.registration_number.ilike(f"%{search}%"))
+            (Doctor.profession.ilike(f"%{search}%")) |
+            (Doctor.registration_number.ilike(f"%{search}%")) |
+            (Doctor.professional_registration_number.ilike(f"%{search}%"))
         )
     if specialization_filter:
         query = query.filter(Doctor.specialization.ilike(f"%{specialization_filter}%"))
@@ -7654,10 +7807,22 @@ except Exception as _resume_error:
     app.logger.warning("Verification recovery unavailable: %s", _resume_error)
 
 
+register_wellness_routes(
+    app,
+    admin_db,
+    WellnessCategory,
+    WellnessArticle,
+    WellnessQuizQuestion,
+    login_required,
+    admin_panel_login_required,
+)
+
+
 if __name__ == "__main__":
     init_db()
     with app.app_context():
         admin_db.create_all()
         seed_admin_panel()
+        seed_wellness_content()
     port = int(os.environ.get("PORT", 5000))
-    app.run(host="0.0.0.0", port=port, debug=True)
+    app.run(host="0.0.0.0", port=port, debug=False)

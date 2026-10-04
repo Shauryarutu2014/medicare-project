@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Wellness Education — Medicare{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wellness.css') }}">{% endblock %}
+{% block content %}
+<section class="wellness-page">
+  {% set wellness_current = "Education Library" %}{% include "_wellness_nav.html" %}
+  <div class="section-container">
+    <header class="wellness-page-heading">
+      <span class="wellness-eyebrow">READ &amp; LEARN</span><h1>📚 Wellness education library</h1>
+      <p>Search general education articles across traditional wellness and everyday health-awareness topics.</p>
+    </header>
+    <form class="wellness-library-controls" action="{{ url_for('wellness_education') }}" method="get" role="search">
+      <label class="wellness-search wellness-search-compact"><span aria-hidden="true">⌕</span><span class="sr-only">Search articles</span><input type="search" name="q" value="{{ search }}" placeholder="Search articles…" maxlength="100"><button type="submit" class="wellness-button">Search</button></label>
+      <label class="wellness-filter-label">Category
+        <select name="category" class="wellness-select" onchange="this.form.submit()">
+          <option value="">All categories</option>
+          {% for category in categories %}<option value="{{ category.slug }}" {% if category.slug == selected_slug %}selected{% endif %}>{{ category.icon }} {{ category.name }}</option>{% endfor %}
+        </select>
+      </label>
+    </form>
+    {% if articles %}
+    <div class="wellness-article-grid">
+      {% for article in articles %}
+      <article class="wellness-article-card">
+        <div class="wellness-article-top"><span class="wellness-category-pill">{{ article.wellness_category.icon }} {{ article.wellness_category.name }}</span><span class="wellness-article-mark">READ</span></div>
+        <h2>{{ article.title }}</h2><p>{{ article.summary }}</p>
+        <a href="{{ url_for('wellness_article', article_id=article.id) }}">Read more <span aria-hidden="true">→</span></a>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="wellness-empty-state"><span>🔎</span><h2>No articles found</h2><p>Try another search term or choose “All categories”.</p><a class="wellness-button" href="{{ url_for('wellness_education') }}">Clear filters</a></div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

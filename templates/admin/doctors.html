@@ -134,7 +134,7 @@
               {% endif %}
               <div>
                 <div class="doc-name">Dr. {{ doc.full_name }}</div>
-                <div class="doc-reg">{{ doc.registration_number }}</div>
+                <div class="doc-reg">{{ doc.professional_registration_number or doc.registration_number }}</div>
               </div>
             </div>
           </td>

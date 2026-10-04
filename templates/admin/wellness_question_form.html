@@ -1,0 +1,19 @@
+{% extends "admin/base.html" %}
+{% block title %}{{ 'Edit' if question else 'Add' }} Quiz Question{% endblock %}
+{% block page_title %}{{ 'Edit' if question else 'Add' }} Quiz Question{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wellness-admin.css') }}">{% endblock %}
+{% block top_actions %}<a class="wellness-admin-button secondary" href="{{ url_for('admin_wellness') }}">← Wellness Education</a>{% endblock %}
+{% block content %}
+<div class="wellness-admin">
+  <form class="wellness-admin-panel wellness-admin-form" method="post">
+    <label>Quiz category<select name="quiz_category" required>{% for category in quiz_categories %}<option value="{{ category }}" {% if question and question.quiz_category == category %}selected{% endif %}>{{ category }}</option>{% endfor %}</select></label>
+    <label>Question<input name="question" maxlength="500" required value="{{ question.question if question else '' }}"></label>
+    <fieldset class="wellness-option-fields"><legend>Four answer options</legend>
+      {% for index in range(4) %}<label>Option {{ index + 1 }}<input name="option_{{ index }}" maxlength="180" required value="{{ question.options[index] if question and question.options|length > index else '' }}"></label>{% endfor %}
+    </fieldset>
+    <label>Correct answer<select name="correct_index" required>{% for index in range(4) %}<option value="{{ index }}" {% if question and question.correct_index == index %}selected{% endif %}>Option {{ index + 1 }}</option>{% endfor %}</select></label>
+    <label>Explanation<textarea name="explanation" rows="4" maxlength="700" required>{{ question.explanation if question else '' }}</textarea></label>
+    <div class="wellness-admin-form-actions"><button class="wellness-admin-button" type="submit">Save question</button><a class="wellness-admin-button secondary" href="{{ url_for('admin_wellness') }}">Cancel</a></div>
+  </form>
+</div>
+{% endblock %}

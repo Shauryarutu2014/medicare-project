@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Search Wellness — Medicare{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wellness.css') }}">{% endblock %}
+{% block content %}
+<section class="wellness-page">
+  {% set wellness_current = "Search" %}{% include "_wellness_nav.html" %}
+  <div class="section-container">
+    <header class="wellness-page-heading">
+      <span class="wellness-eyebrow">WELLNESS LIBRARY</span><h1>Search wellness topics</h1>
+      <form class="wellness-search wellness-search-compact" action="{{ url_for('wellness_search') }}" method="get" role="search">
+        <label class="sr-only" for="wellness-search-input">Search across wellness topics</label><span aria-hidden="true">⌕</span>
+        <input id="wellness-search-input" type="search" name="q" value="{{ term }}" placeholder="Search Ayurveda, herbs, nutrition, yoga…" required maxlength="100"><button type="submit" class="wellness-button">Search</button>
+      </form>
+    </header>
+    {% if term %}
+      <p class="wellness-search-summary">Results for <strong>“{{ term }}”</strong> · {{ results|length }} found</p>
+      {% if results %}
+      <div class="wellness-article-grid">
+        {% for result in results %}<article class="wellness-article-card wellness-search-result"><span class="wellness-card-kicker">WELLNESS RESOURCE</span><h2>{{ result.title }}</h2><p>{{ result.summary }}</p><a href="{{ result.href }}">Open resource <span aria-hidden="true">→</span></a></article>{% endfor %}
+      </div>
+      {% else %}
+      <div class="wellness-empty-state"><span>🔎</span><h2>No matching resources</h2><p>Try a broader term such as Ayurveda, diet, yoga, sleep, or health.</p><a class="wellness-button" href="{{ url_for('wellness_dashboard') }}">Explore all topics</a></div>
+      {% endif %}
+    {% else %}
+    <div class="wellness-empty-state"><span>🌱</span><h2>Start with a topic</h2><p>Search Ayurveda, herbs, Panchakarma, diet, nutrition, yoga, or health awareness.</p></div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}

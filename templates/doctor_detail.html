@@ -51,7 +51,7 @@
           <div class="info-item"><label>Phone</label><span>{{ doctor.phone }}</span></div>
           <div class="info-item"><label>Available Days</label><span>{{ doctor.available_days or '—' }}</span></div>
           <div class="info-item"><label>Available Time</label><span>{{ doctor.available_time or '—' }}</span></div>
-          <div class="info-item"><label>Registration No.</label><span>{{ doctor.registration_number }}</span></div>
+          <div class="info-item"><label>Professional Verification</label><span>{% if doctor.status == 'approved' %}Verified by Medicare{% else %}Under review{% endif %}</span></div>
           <div class="info-item"><label>Email</label><span>{{ doctor.email }}</span></div>
         </div>
 

@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Ayurveda Awareness — Medicare{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wellness.css') }}">{% endblock %}
+{% block content %}
+<section class="wellness-page">
+  {% set wellness_current = "Ayurveda" %}{% include "_wellness_nav.html" %}
+  <div class="section-container">
+    <header class="wellness-page-heading">
+      <span class="wellness-eyebrow">TRADITIONAL HEALTH SYSTEM</span><h1>🌿 Ayurveda awareness</h1>
+      <p>Learn about traditional ideas and everyday wellbeing practices, with clear limits on what this educational page can tell you.</p>
+    </header>
+
+    <section class="wellness-content-panel" id="ayurveda-intro">
+      <div class="wellness-panel-mark">01 <span>FOUNDATIONS</span></div>
+      <div><h2>What is Ayurveda?</h2>
+        <p>Ayurveda is a traditional system of health that developed in South Asia and has a long textual and cultural history. Its teachings describe wellbeing through traditional concepts, including attention to daily routine, food, activity, rest, and the changing seasons.</p>
+        <p>Its basic approach emphasizes balance in the context of a person's life. Ideas such as the three doshas are part of this traditional framework; they are not medical tests or scientifically validated diagnoses. This page describes tradition for education and does not recommend a treatment.</p>
+      </div>
+    </section>
+
+    <section class="wellness-section" id="dosha-awareness">
+      <div class="wellness-section-heading"><div><span class="wellness-eyebrow">TRADITIONAL CONCEPTS</span><h2>Dosha awareness</h2><p>Explore how Vata, Pitta, and Kapha are described in Ayurvedic tradition.</p></div></div>
+      <div class="wellness-dosha-grid">
+        <article class="wellness-dosha-card dosha-vata"><div class="wellness-dosha-symbol">〰️</div><h3>Vata</h3><p class="wellness-dosha-subtitle">Air &amp; space · traditional description</p><p>Traditional descriptions associate Vata with movement, change, and qualities such as lightness or variability.</p><details><summary>General lifestyle and food concepts</summary><p>Some traditional teachings discuss steadiness, regular routines, rest, and warm, nourishing meals. These are cultural concepts, not personalized recommendations.</p></details></article>
+        <article class="wellness-dosha-card dosha-pitta"><div class="wellness-dosha-symbol">☀️</div><h3>Pitta</h3><p class="wellness-dosha-subtitle">Fire &amp; water · traditional description</p><p>Traditional descriptions associate Pitta with transformation and qualities such as warmth, focus, or intensity.</p><details><summary>General lifestyle and food concepts</summary><p>Some traditional teachings discuss moderation, cooling surroundings, and a varied routine. These are not a medical assessment or treatment plan.</p></details></article>
+        <article class="wellness-dosha-card dosha-kapha"><div class="wellness-dosha-symbol">🌱</div><h3>Kapha</h3><p class="wellness-dosha-subtitle">Earth &amp; water · traditional description</p><p>Traditional descriptions associate Kapha with steadiness and qualities such as stability, cohesion, or slowness.</p><details><summary>General lifestyle and food concepts</summary><p>Some traditional teachings discuss variety, regular movement, and meals that feel comfortable. Individual needs differ; this is not personal advice.</p></details></article>
+      </div>
+      <div class="wellness-self-reflection">
+        <div><span class="wellness-eyebrow">OPTIONAL SELF-REFLECTION</span><h3>Learn About Doshas</h3><p>Answer a few optional questions to see which traditional descriptions your selections most often resemble. You can skip this activity.</p></div>
+        <div id="dosha-quiz" class="dosha-quiz">
+          <div id="dosha-question-area" aria-live="polite"></div>
+          <div class="wellness-form-actions"><button type="button" class="wellness-button wellness-button-light" id="dosha-prev" disabled>Previous</button><button type="button" class="wellness-button" id="dosha-next">Begin</button><button type="button" class="wellness-text-button" id="dosha-reset">Reset</button></div>
+          <p class="wellness-quiz-disclaimer" id="dosha-result-disclaimer" hidden>This is an educational result based on traditional Ayurvedic concepts and is not a medical diagnosis or professional assessment.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="wellness-section">
+      <div class="wellness-section-heading"><div><span class="wellness-eyebrow">DAILY WELLBEING</span><h2>Ayurvedic lifestyle themes</h2><p>These are traditional topics for learning, not instructions tailored to your health.</p></div></div>
+      <div class="wellness-info-grid wellness-info-grid-4">
+        <article class="wellness-info-card"><span>🌅</span><h3>Daily routine · Dinacharya</h3><p>Traditional discussions of regular rhythms for everyday life.</p></article>
+        <article class="wellness-info-card"><span>😴</span><h3>Sleep and rest</h3><p>Rest and a settled routine are common themes in wellbeing education.</p></article>
+        <article class="wellness-info-card"><span>🫧</span><h3>Personal hygiene</h3><p>Everyday cleanliness and self-care, shaped by individual circumstances.</p></article>
+        <article class="wellness-info-card"><span>🚶</span><h3>Physical activity</h3><p>Movement appropriate to the person, environment, and abilities.</p></article>
+        <article class="wellness-info-card"><span>🧘</span><h3>Relaxation and mindfulness</h3><p>Quiet reflection is one traditional and contemporary wellbeing practice.</p></article>
+        <article class="wellness-info-card"><span>☀️</span><h3>Healthy daily habits</h3><p>Consider routines that are practical, safe, and supportive for you.</p></article>
+        <article class="wellness-info-card"><span>🍂</span><h3>Seasonal awareness</h3><p>Traditional teachings often notice changes in weather and seasonal foods.</p></article>
+      </div>
+    </section>
+
+    <section class="wellness-section">
+      <div class="wellness-section-heading"><div><span class="wellness-eyebrow">FOOD AWARENESS</span><h2>Food, variety, and balance</h2><p>Traditional food concepts can sit alongside flexible, general healthy-eating habits.</p></div></div>
+      <div class="wellness-food-awareness">
+        <div><h3>Traditional perspective</h3><p>Ayurvedic food teachings discuss qualities, routines, and seasonal awareness. Such descriptions are traditional concepts and are not substitutes for nutrition guidance tailored to an individual's health needs.</p><p>Enjoy a varied pattern of fruits and vegetables, whole grains, pulses and legumes, and nuts or seeds where suitable. Milk, curd, or alternatives can be selected based on preference and needs.</p></div>
+        <div class="wellness-food-example"><span class="wellness-eyebrow">FLEXIBLE INDIAN MEAL EXAMPLE</span><p><b>Roti or rice</b> · dal or beans · seasonal vegetables · fruit or salad · curd or a suitable alternative</p><p>Choose water or another suitable drink. Hydration needs differ; follow professional advice if you have been asked to limit fluids.</p></div>
+      </div>
+    </section>
+
+    <section class="wellness-section" id="herb-library">
+      <div class="wellness-section-heading"><div><span class="wellness-eyebrow">SEARCHABLE REFERENCE</span><h2>Herb information</h2><p>Traditional context only. These cards do not describe treatment effects or provide dosages.</p></div></div>
+      <label class="wellness-search wellness-search-compact"><span aria-hidden="true">⌕</span><span class="sr-only">Search herbs</span><input type="search" id="herb-search" placeholder="Search herbs or information…" autocomplete="off"><span class="wellness-count" id="herb-count">{{ herbs|length }} herbs</span></label>
+      <div class="wellness-herb-grid" id="herb-grid">
+        {% for herb in herbs %}
+        <article class="wellness-herb-card" data-herb="{{ (herb.name ~ ' ' ~ herb.description ~ ' ' ~ herb.traditional ~ ' ' ~ herb.forms)|lower }}">
+          <div class="wellness-herb-art" aria-hidden="true"><span>{{ herb.icon }}</span><i>✳</i></div>
+          <div class="wellness-herb-copy"><span class="wellness-card-kicker">TRADITIONAL INFORMATION</span><h3>{{ herb.name }}</h3><p>{{ herb.description }}</p>
+            <details><summary>Traditional context and forms</summary><p>{{ herb.traditional }}</p><p><b>Commonly discussed forms:</b> {{ herb.forms }}</p><p><b>Safety awareness:</b> {{ herb.safety }}</p></details>
+            <p class="wellness-herb-warning">Consult a qualified healthcare/Ayurvedic professional before medicinal use.</p>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      <p class="wellness-empty-filter" id="herb-empty" hidden>No herbs match your search.</p>
+    </section>
+
+    <section class="wellness-section">
+      <div class="wellness-section-heading"><div><span class="wellness-eyebrow">TWO DIFFERENT FRAMEWORKS</span><h2>Ayurveda and modern healthcare</h2></div></div>
+      <div class="wellness-compare-grid">
+        <article><span>🌿</span><h3>Ayurveda</h3><p>A traditional healthcare system with its own historical texts, concepts, terminology, and practices. Descriptions on this page are shared for cultural and educational awareness.</p></article>
+        <div class="wellness-compare-divider" aria-hidden="true">↔</div>
+        <article><span>🩺</span><h3>Modern evidence-based healthcare</h3><p>Uses current clinical evidence, professional training, and individual assessment to guide prevention, diagnosis, and care. Evidence and recommendations can change over time.</p></article>
+      </div>
+      <p class="wellness-compare-note">The systems use different approaches and terminology. Neither should be presented as universally replacing the other. A qualified healthcare professional can help you make informed decisions and review any traditional practice alongside your current care.</p>
+    </section>
+  </div>
+</section>
+{% endblock %}
+{% block extra_scripts %}
+<script src="{{ url_for('static', filename='js/wellness.js') }}" defer></script>
+{% endblock %}

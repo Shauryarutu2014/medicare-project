@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Health Awareness Quiz — Medicare{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wellness.css') }}">{% endblock %}
+{% block content %}
+<section class="wellness-page">
+  {% set wellness_current = "Health Awareness Quiz" %}{% include "_wellness_nav.html" %}
+  <div class="section-container">
+    <header class="wellness-page-heading">
+      <span class="wellness-eyebrow">LEARN AS YOU GO</span><h1>🧠 Health Awareness Quiz</h1>
+      <p>Choose a topic and answer multiple-choice questions. This quiz is for education and awareness, not medical assessment.</p>
+    </header>
+    <form class="wellness-quiz-category" method="get" action="{{ url_for('wellness_quiz') }}">
+      <label for="quiz-category">Quiz category</label>
+      <select id="quiz-category" name="category" class="wellness-select" onchange="this.form.submit()">
+        {% for category in quiz_categories %}<option value="{{ category }}" {% if category == quiz_category %}selected{% endif %}>{{ category }}</option>{% endfor %}
+      </select><noscript><button class="wellness-button wellness-button-light" type="submit">Choose topic</button></noscript>
+    </form>
+
+    {% if questions|length >= 1 %}
+    <section class="wellness-quiz-card" id="quiz-app" aria-labelledby="quiz-heading">
+      <div class="wellness-quiz-topline"><span class="wellness-card-kicker">{{ quiz_category|upper }}</span><span id="quiz-progress-text">Ready · {{ questions|length }} questions</span></div>
+      <div class="wellness-progress" role="progressbar" aria-label="Quiz progress" aria-valuemin="0" aria-valuemax="{{ questions|length }}" aria-valuenow="0"><span id="quiz-progress-bar"></span></div>
+      <div id="quiz-stage" aria-live="polite">
+        <div class="wellness-quiz-welcome"><span aria-hidden="true">✨</span><h2 id="quiz-heading">Ready to explore?</h2><p>There are {{ questions|length }} questions in this quiz. Read each explanation to review the topic as you go.</p><button type="button" class="wellness-button" id="quiz-start">Start quiz <span aria-hidden="true">→</span></button></div>
+      </div>
+      <div class="wellness-quiz-controls" id="quiz-controls" hidden>
+        <button type="button" class="wellness-button wellness-button-light" id="quiz-previous">← Previous</button>
+        <button type="button" class="wellness-button" id="quiz-next" disabled>Next question →</button>
+      </div>
+      <div class="wellness-quiz-controls wellness-quiz-restart" id="quiz-restart-row" hidden><button type="button" class="wellness-button" id="quiz-restart">Restart quiz</button></div>
+      <script type="application/json" id="quiz-data">{{ questions|tojson }}</script>
+    </section>
+    {% else %}
+    <div class="wellness-empty-state"><span>📚</span><h2>Quiz questions are being prepared</h2><p>Choose another category or check back later.</p></div>
+    {% endif %}
+  </div>
+</section>
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/wellness.js') }}" defer></script>{% endblock %}

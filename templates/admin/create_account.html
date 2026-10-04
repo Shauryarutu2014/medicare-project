@@ -100,9 +100,9 @@
         </div>
 
         <div class="account-fields" data-type="doctor" hidden>
-          <div class="section-label">Doctor professional details</div>
+          <div class="section-label">Professional details</div>
           {% for name,label in [
-            ('full_name','Full name'), ('registration_number','Registration number'),
+            ('full_name','Full name'), ('profession','Profession'),
             ('qualification','Qualification'), ('specialization','Specialization'),
             ('hospital_name','Hospital / clinic'), ('phone','Phone'),
             ('state','State'), ('district','District'), ('city','City')
@@ -112,6 +112,35 @@
             <input id="doctor_{{ name }}" name="{{ name }}" value="{{ form.get(name, '') }}">
           </div>
           {% endfor %}
+          <div class="section-label">Regulatory information</div>
+          <div class="field full">
+            <label for="doctor_national_regulatory_authority">National Regulatory Authority / Professional Council <span class="required">*</span></label>
+            <select id="doctor_national_regulatory_authority" name="national_regulatory_authority">
+              <option value="">Select authority</option>
+              {% for authority in regulatory_authority_options %}
+              <option value="{{ authority }}" {% if form.get('national_regulatory_authority') == authority %}selected{% endif %}>{{ authority }}</option>
+              {% endfor %}
+            </select>
+            <small>Select the regulatory authority under which the professional is registered.</small>
+          </div>
+          <div class="field">
+            <label for="doctor_state_or_ut">State / Union Territory <span class="required">*</span></label>
+            <select id="doctor_state_or_ut" name="state_or_ut">
+              <option value="">Select State / UT</option>
+              {% for state_or_ut in state_or_ut_options %}
+              <option value="{{ state_or_ut }}" {% if form.get('state_or_ut') == state_or_ut %}selected{% endif %}>{{ state_or_ut }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="field">
+            <label for="doctor_state_registration_council">State Registration Council / Authority Name <span class="required">*</span></label>
+            <input id="doctor_state_registration_council" name="state_registration_council" maxlength="180" value="{{ form.get('state_registration_council', '') }}" placeholder="For example, Maharashtra Medical Council">
+          </div>
+          <div class="field full">
+            <label for="doctor_professional_registration_number">Professional Registration Number / Council Registration Number <span class="required">*</span></label>
+            <input id="doctor_professional_registration_number" name="professional_registration_number" maxlength="150" value="{{ form.get('professional_registration_number', '') }}" autocomplete="off">
+            <small>Enter it exactly as shown on the professional certificate; this may be an MCI number or another applicable registration number.</small>
+          </div>
           <div class="field full">
             <label for="doctor_address">Address <span class="required">*</span></label>
             <textarea id="doctor_address" name="address">{{ form.get('address', '') }}</textarea>
@@ -159,7 +188,7 @@
     groups.forEach(group => {
       const active = group.dataset.type === selected;
       group.hidden = !active;
-      group.querySelectorAll("input, textarea").forEach(input => {
+      group.querySelectorAll("input, textarea, select").forEach(input => {
         input.disabled = !active;
         input.required = active && input.id !== "user_full_name" &&
           !["drug_license_type", "license_authority", "gst_number", "license_expiry_date"].includes(input.name);

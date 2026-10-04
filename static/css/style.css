@@ -436,10 +436,14 @@ img { max-width: 100%; }
 .dash-card-sky   { background: linear-gradient(135deg, #f0f9ff, #e0f2fe); border: 1px solid #bae6fd; }
 .dash-card-ice   { background: linear-gradient(135deg, var(--ice), #d4e5ff); border: 1px solid var(--blue-100); }
 .dash-card-indigo{ background: linear-gradient(135deg, #eef2ff, #e0e7ff); border: 1px solid #c7d2fe; }
+.dash-card-wellness { background: linear-gradient(135deg, #f0fdf4, #dcfce7); border: 1px solid #bbf7d0; }
+.dash-card-wellness:hover { border-color: #86efac; }
+.wellness-dashboard-kicker { color: #15803d; font-size: .68rem; font-weight: 800; letter-spacing: .1em; }
 .dash-card-icon { font-size: 2rem; }
 .dash-card h3 { font-size: 1.05rem; font-weight: 700; color: var(--gray-900); }
 .dash-card p  { font-size: .85rem; color: var(--gray-500); line-height: 1.55; flex: 1; }
 .dash-card-arrow { font-size: .82rem; font-weight: 700; color: var(--blue-600); }
+.dash-card-wellness .dash-card-arrow { color: #15803d; }
 
 /* ══ TABLES ═════════════════════════════════════════════════ */
 .history-table-wrapper, .recent-table-wrapper {

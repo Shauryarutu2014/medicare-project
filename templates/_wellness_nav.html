@@ -1,0 +1,24 @@
+<div class="section-container wellness-topline">
+  <div class="wellness-breadcrumbs" aria-label="Breadcrumb">
+    <a href="{{ url_for('dashboard') }}">Dashboard</a><span aria-hidden="true">›</span>
+    <a href="{{ url_for('wellness_dashboard') }}">Ayurveda &amp; Wellness</a>
+    {% if wellness_current is defined %}<span aria-hidden="true">›</span><span aria-current="page">{{ wellness_current }}</span>{% endif %}
+  </div>
+  <a class="wellness-back-link" href="{{ url_for('dashboard') }}">← Back to Dashboard</a>
+</div>
+<div class="wellness-nav-wrap">
+  <nav class="section-container wellness-subnav" aria-label="Wellness pages">
+    <a href="{{ url_for('wellness_dashboard') }}">Overview</a>
+    <a href="{{ url_for('wellness_ayurveda') }}">Ayurveda</a>
+    <a href="{{ url_for('wellness_panchakarma') }}">Panchakarma</a>
+    <a href="{{ url_for('wellness_diet') }}">Healthy Diet</a>
+    <a href="{{ url_for('wellness_yoga') }}">Yoga &amp; Lifestyle</a>
+    <a href="{{ url_for('wellness_quiz') }}">Awareness Quiz</a>
+    <a href="{{ url_for('wellness_education') }}">Education Library</a>
+  </nav>
+</div>
+<div class="section-container">
+  <aside class="wellness-disclaimer" role="note">
+    <span aria-hidden="true">ⓘ</span><p>{{ wellness_disclaimer }}</p>
+  </aside>
+</div>

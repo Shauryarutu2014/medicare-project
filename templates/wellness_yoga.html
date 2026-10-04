@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Yoga &amp; Lifestyle Awareness — Medicare{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wellness.css') }}">{% endblock %}
+{% block content %}
+<section class="wellness-page">
+  {% set wellness_current = "Yoga & Lifestyle" %}{% include "_wellness_nav.html" %}
+  <div class="section-container">
+    <header class="wellness-page-heading">
+      <span class="wellness-eyebrow">MOVEMENT &amp; EVERYDAY HABITS</span><h1>🧘 Yoga &amp; Lifestyle</h1>
+      <p>Explore general movement and lifestyle awareness, then continue to the existing Medicare yoga pose library.</p>
+    </header>
+    <section class="wellness-content-panel">
+      <div class="wellness-panel-mark">MOVE <span>WITH CARE</span></div>
+      <div><h2>Movement that fits your life</h2>
+        <p>Yoga includes many different traditions and practices, including movement, breathing, and attention. Activities and abilities vary. Choose a suitable level, use adaptations when helpful, and stop if a movement causes pain, dizziness, or unusual discomfort.</p>
+        <p>Yoga and other physical activities are not substitutes for medical evaluation or treatment. If you have a health concern, mobility limitation, or questions about what activity is suitable, ask a qualified healthcare professional.</p>
+        <a class="wellness-button" href="{{ url_for('yoga') }}">Open Medicare Yoga Poses <span aria-hidden="true">→</span></a>
+      </div>
+    </section>
+    <section class="wellness-section">
+      <div class="wellness-section-heading"><div><span class="wellness-eyebrow">LIFESTYLE AWARENESS</span><h2>Small everyday themes</h2><p>General ideas to explore at your own pace; individual routines and health needs differ.</p></div></div>
+      <div class="wellness-info-grid">
+        <article class="wellness-info-card"><span>🪑</span><h3>Break up long sitting</h3><p>Where practical, add comfortable movement breaks that suit your day and abilities.</p></article>
+        <article class="wellness-info-card"><span>🧘</span><h3>Gentle mindfulness</h3><p>Some people use quiet attention or breathing practices as part of a personal routine.</p></article>
+        <article class="wellness-info-card"><span>😴</span><h3>Make room for rest</h3><p>Rest and recovery can be part of a balanced routine alongside movement.</p></article>
+        <article class="wellness-info-card"><span>🌅</span><h3>Choose a steady routine</h3><p>A realistic routine can be easier to maintain than a sudden, demanding change.</p></article>
+        <article class="wellness-info-card"><span>🌿</span><h3>Notice your surroundings</h3><p>Weather, space, clothing, and available support can shape comfortable activity choices.</p></article>
+        <article class="wellness-info-card"><span>🤝</span><h3>Ask for adaptations</h3><p>A qualified instructor may help adapt a movement to your comfort and abilities.</p></article>
+      </div>
+    </section>
+  </div>
+</section>
+{% endblock %}

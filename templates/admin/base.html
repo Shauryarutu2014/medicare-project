@@ -55,6 +55,10 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m7 3 10 0 4 4v14H3V7l4-4Z"/><path d="M7 3v5h10V3M7 13h10M7 17h6"/></svg>
         <span>Marketplace Products</span>
       </a>
+      <a href="{{ url_for('admin_wellness') }}" class="nav-item {% if request.endpoint and request.endpoint.startswith('admin_wellness') %}active{% endif %}">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 4c-7 0-12 3-14 9"/><path d="M5 20c0-7 3-12 9-14"/><path d="M5 20c4-1 7-3 9-7"/><path d="M3 21c1-5 3-8 7-11"/></svg>
+        <span>Wellness Education</span>
+      </a>
       <a href="{{ url_for('admin_marketplace_reports') }}" class="nav-item {% if request.endpoint == 'admin_marketplace_reports' %}active{% endif %}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h6M8 17h4"/></svg>
         <span>Product Reports</span>

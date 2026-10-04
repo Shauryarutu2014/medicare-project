@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Doctor Registration — Medicare{% endblock %}
+{% block title %}Professional Registration — Medicare{% endblock %}
 
 {% block extra_head %}
 <style>
@@ -99,8 +99,8 @@
 <section class="doctor-signup-section">
   <div class="doctor-signup-container">
     <div class="doctor-signup-card">
-      <h1>🩺 Doctor Registration</h1>
-      <p class="subtitle">Register as a doctor on Medicare. Your account will be reviewed and approved by our admin team.</p>
+      <h1>🩺 Professional Registration</h1>
+      <p class="subtitle">Register your professional profile on Medicare. Your credentials and documents will be reviewed by our admin team.</p>
 
       <form method="POST" enctype="multipart/form-data" class="form-grid" id="doctorSignupForm">
 
@@ -131,7 +131,19 @@
           <textarea name="address" placeholder="123, Main Street, Near XYZ Landmark…" required></textarea>
         </div>
 
-        <!-- CREDENTIALS -->
+        <!-- PROFESSIONAL INFORMATION -->
+        <div class="section-label">🏥 Professional Information</div>
+
+        <div class="form-group">
+          <label>Profession <span class="required-star">*</span></label>
+          <input type="text" name="profession" maxlength="120" placeholder="For example, physician, dentist, nurse, or physiotherapist" required />
+        </div>
+        <div class="form-group">
+          <label>Years of Experience <span class="required-star">*</span></label>
+          <input type="number" name="experience_years" min="0" placeholder="5" required />
+        </div>
+
+<!-- CREDENTIALS -->
         <div class="section-label">🏥 Medical Credentials</div>
 
         <div class="form-group">
@@ -154,6 +166,8 @@
             </div>
             {% endfor %}
           </div>
+          <label for="qualification_other" style="margin-top:10px;font-weight:500">Other qualification / credential</label>
+          <input type="text" id="qualification_other" name="qualification_other" maxlength="200" placeholder="Add the exact name if it is not listed above" />
         </div>
 
         <!-- Specialization Checkboxes -->
@@ -167,6 +181,8 @@
             </div>
             {% endfor %}
           </div>
+          <label for="specialization_other" style="margin-top:10px;font-weight:500">Other specialization / professional role</label>
+          <input type="text" id="specialization_other" name="specialization_other" maxlength="150" placeholder="Add the exact name if it is not listed above" />
         </div>
 
         <!-- HOSPITAL -->
@@ -180,7 +196,7 @@
           <input type="number" name="consultation_fee" min="0" step="0.01" placeholder="500" />
         </div>
         <div class="form-group">
-          <label>State <span class="required-star">*</span></label>
+          <label>Practice State / UT <span class="required-star">*</span></label>
           <input type="text" name="state" placeholder="Maharashtra" required />
         </div>
         <div class="form-group">
@@ -266,14 +282,14 @@
             <small>Aadhar / Passport / Driving Licence</small>
           </div>
           <div class="doc-item">
-            <label>Medical Council Registration Certificate <span class="required-star">*</span></label>
+            <label>Registration Certificate / Professional Certificate <span class="required-star">*</span></label>
             <input type="file" name="medical_cert" accept=".jpg,.jpeg,.png,.pdf" required />
-            <small>MCI / State Medical Council Certificate</small>
+            <small>Upload the certificate issued by your selected professional or state registration authority.</small>
           </div>
           <div class="doc-item">
-            <label>Medical Degree Certificate <span class="required-star">*</span></label>
+            <label>Professional Qualification / Degree Certificate <span class="required-star">*</span></label>
             <input type="file" name="degree_cert" accept=".jpg,.jpeg,.png,.pdf" required />
-            <small>MBBS / MD / MS Degree</small>
+            <small>Upload a certificate for the relevant professional qualification.</small>
           </div>
           <div class="doc-item">
             <label>Hospital ID / Employment Letter</label>

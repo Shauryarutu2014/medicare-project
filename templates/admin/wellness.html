@@ -1,0 +1,53 @@
+{% extends "admin/base.html" %}
+{% block title %}Wellness Education — Admin{% endblock %}
+{% block page_title %}Wellness Education{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wellness-admin.css') }}">{% endblock %}
+{% block top_actions %}
+  <a class="wellness-admin-button secondary" href="{{ url_for('wellness_dashboard') }}">View Wellness Hub ↗</a>
+{% endblock %}
+{% block content %}
+<div class="wellness-admin">
+  <div class="wellness-admin-intro"><div><span class="wellness-admin-kicker">CONTENT MANAGEMENT</span><h2>Official learning resources</h2><p>Only administrators can add, edit, or remove wellness education and quiz content. Quiz deletion and category changes preserve at least 10 active questions per quiz.</p></div></div>
+
+  <section class="wellness-admin-panel">
+    <div class="wellness-admin-panel-heading"><div><h2>Education articles <span>{{ articles|length }}</span></h2><p>Ayurveda, Panchakarma, diet, yoga, and general wellbeing articles.</p></div><a class="wellness-admin-button" href="{{ url_for('admin_wellness_article_new') }}">＋ Add article</a></div>
+    {% if articles %}
+    <div class="wellness-admin-table-wrap"><table class="wellness-admin-table"><thead><tr><th>Article</th><th>Category</th><th>Updated</th><th>Actions</th></tr></thead><tbody>
+      {% for article in articles %}
+      <tr><td><strong>{{ article.title }}</strong><small>{{ article.summary }}</small></td><td>{{ article.wellness_category.icon }} {{ article.wellness_category.name }}</td><td>{{ article.updated_at.strftime('%d %b %Y') if article.updated_at else '—' }}</td>
+        <td><div class="wellness-admin-actions"><a class="wellness-admin-link" href="{{ url_for('admin_wellness_article_edit', article_id=article.id) }}">Edit</a><form method="post" action="{{ url_for('admin_wellness_article_delete', article_id=article.id) }}" onsubmit="return confirm('Delete this educational article?')"><button class="wellness-admin-link danger" type="submit">Delete</button></form></div></td></tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="wellness-admin-empty">No articles have been added.</p>{% endif %}
+  </section>
+
+  <section class="wellness-admin-panel">
+    <div class="wellness-admin-panel-heading"><div><h2>Quiz questions <span>{{ questions|length }}</span></h2><p>Each topic needs at least 10 active questions. Use the editor to add, update, or remove items.</p></div><a class="wellness-admin-button" href="{{ url_for('admin_wellness_question_new') }}">＋ Add question</a></div>
+    {% if questions %}
+    <div class="wellness-admin-table-wrap"><table class="wellness-admin-table"><thead><tr><th>Question</th><th>Quiz</th><th>Actions</th></tr></thead><tbody>
+      {% for question in questions %}
+      <tr><td><strong>{{ question.question }}</strong><small>{{ question.options|length }} options · correct answer {{ question.correct_index + 1 }}</small></td><td>{{ question.quiz_category }}</td>
+        <td><div class="wellness-admin-actions"><a class="wellness-admin-link" href="{{ url_for('admin_wellness_question_edit', question_id=question.id) }}">Edit</a><form method="post" action="{{ url_for('admin_wellness_question_delete', question_id=question.id) }}" onsubmit="return confirm('Delete this quiz question?')"><button class="wellness-admin-link danger" type="submit">Delete</button></form></div></td></tr>
+      {% endfor %}
+    </tbody></table></div>
+    {% else %}<p class="wellness-admin-empty">No quiz questions have been added.</p>{% endif %}
+  </section>
+
+  <section class="wellness-admin-panel">
+    <div class="wellness-admin-panel-heading"><div><h2>Wellness categories <span>{{ categories|length }}</span></h2><p>Categories label articles in the education library.</p></div></div>
+    <form class="wellness-category-create" method="post" action="{{ url_for('admin_wellness_category_new') }}">
+      <label>New category name<input name="name" maxlength="80" required placeholder="e.g. Healthy Routines"></label><label>Icon<input name="icon" maxlength="12" value="📚" aria-label="Category icon"></label><button type="submit" class="wellness-admin-button">Add category</button>
+    </form>
+    <div class="wellness-category-list">
+      {% for category in categories %}
+      <div class="wellness-category-row">
+        <form method="post" action="{{ url_for('admin_wellness_category_edit', category_id=category.id) }}"><label class="sr-only" for="category-name-{{ category.id }}">Category name</label><input id="category-name-{{ category.id }}" name="name" maxlength="80" required value="{{ category.name }}"><label class="sr-only" for="category-icon-{{ category.id }}">Category icon</label><input class="wellness-category-icon-input" id="category-icon-{{ category.id }}" name="icon" maxlength="12" value="{{ category.icon }}"><button class="wellness-admin-link" type="submit">Save</button></form>
+        <span>{{ category.articles|length }} articles</span>
+        <form method="post" action="{{ url_for('admin_wellness_category_delete', category_id=category.id) }}" onsubmit="return confirm('Delete this category? Categories with articles cannot be removed.')"><button class="wellness-admin-link danger" type="submit">Delete</button></form>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  <p class="wellness-admin-footnote">Content is stored in the existing Medicare SQLAlchemy database. Starter education content is added only when missing and is not overwritten on startup.</p>
+</div>
+{% endblock %}

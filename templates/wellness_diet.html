@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Healthy Diet Plan — Medicare{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wellness.css') }}">{% endblock %}
+{% block content %}
+<section class="wellness-page">
+  {% set wellness_current = "Healthy Diet Plan" %}{% include "_wellness_nav.html" %}
+  <div class="section-container">
+    <header class="wellness-page-heading">
+      <span class="wellness-eyebrow">EVERYDAY FOOD AWARENESS</span><h1>🥗 Healthy Diet Plan</h1>
+      <p>Flexible meal ideas and food-group education — not a medical prescription or weight-loss program.</p>
+    </header>
+
+    <section class="wellness-section">
+      <div class="wellness-section-heading"><div><span class="wellness-eyebrow">AN ILLUSTRATIVE GUIDE</span><h2>Build a balanced plate</h2><p>Select a part of the plate to learn more. The picture is a flexible visual, not an exact portion prescription.</p></div></div>
+      <div class="wellness-plate-layout">
+        <div class="wellness-plate" aria-label="Illustrative balanced plate with vegetables, fruits, whole grains, protein foods, and healthy fats">
+          <button type="button" class="plate-segment plate-vegetables" data-food="vegetables" aria-label="Vegetables"><span>🥦</span><b>Vegetables</b></button>
+          <button type="button" class="plate-segment plate-fruit" data-food="fruits" aria-label="Fruits"><span>🍊</span><b>Fruits</b></button>
+          <button type="button" class="plate-segment plate-grains" data-food="grains" aria-label="Whole grains"><span>🌾</span><b>Whole grains</b></button>
+          <button type="button" class="plate-segment plate-protein" data-food="protein" aria-label="Protein foods"><span>🫘</span><b>Protein</b></button>
+          <button type="button" class="plate-fat-dot" data-food="fats" aria-label="Healthy fats">🥜</button>
+        </div>
+        <div class="wellness-plate-copy" aria-live="polite"><span class="wellness-eyebrow">FOOD GROUP NOTE</span><h3 id="plate-title">Variety over rules</h3><p id="plate-description">A varied plate can include produce, grains, and protein foods. Choose foods that fit your culture, preferences, access, and individual needs.</p><p class="wellness-mini-note">If you have a health condition, allergy, or specific dietary needs, ask a qualified healthcare professional for personalized advice.</p></div>
+      </div>
+    </section>
+
+    <section class="wellness-section">
+      <div class="wellness-section-heading"><div><span class="wellness-eyebrow">MEAL IDEAS</span><h2>Flexible Indian meal planner</h2><p>Choose a meal and browse example combinations. These ideas are educational, not an individualized diet.</p></div></div>
+      <div class="wellness-meal-planner">
+        <div class="wellness-meal-tabs" role="tablist" aria-label="Choose a meal">
+          <button type="button" class="active" role="tab" aria-selected="true" data-meal="breakfast">🌅 Breakfast</button>
+          <button type="button" role="tab" aria-selected="false" data-meal="lunch">☀️ Lunch</button>
+          <button type="button" role="tab" aria-selected="false" data-meal="snacks">🍎 Healthy snacks</button>
+          <button type="button" role="tab" aria-selected="false" data-meal="dinner">🌙 Dinner</button>
+        </div>
+        <div class="wellness-meal-content">
+          <div><span class="wellness-eyebrow" id="meal-label">BREAKFAST IDEA</span><h3 id="meal-title">Vegetable poha</h3><p id="meal-description">Poha with vegetables and a side of fruit or another suitable protein food.</p></div>
+          <button type="button" class="wellness-button wellness-button-light" id="meal-next">Show another idea <span aria-hidden="true">→</span></button>
+        </div>
+      </div>
+    </section>
+
+    <section class="wellness-section">
+      <div class="wellness-section-heading"><div><span class="wellness-eyebrow">EXPLORE INGREDIENTS</span><h2>Food groups</h2><p>Open each card for examples and a simple planning note.</p></div></div>
+      <div class="wellness-food-group-grid">
+        <details class="wellness-food-group"><summary><span>🍎</span><b>Fruits</b><i>+</i></summary><p>Choose a range of whole fruits where suitable; fresh, frozen, or locally available options can all be considered.</p></details>
+        <details class="wellness-food-group"><summary><span>🥬</span><b>Vegetables</b><i>+</i></summary><p>Include different vegetables, colors, and preparations according to preference and availability.</p></details>
+        <details class="wellness-food-group"><summary><span>🌾</span><b>Whole grains</b><i>+</i></summary><p>Examples include oats, brown rice, whole-wheat roti, millet, and other locally available grains.</p></details>
+        <details class="wellness-food-group"><summary><span>🫘</span><b>Protein foods</b><i>+</i></summary><p>Examples include pulses, beans, chickpeas, nuts, eggs, fish, and other suitable foods.</p></details>
+        <details class="wellness-food-group"><summary><span>🥛</span><b>Dairy / alternatives</b><i>+</i></summary><p>Curd, milk, or suitable alternatives can be selected based on preference, tolerance, and individual needs.</p></details>
+        <details class="wellness-food-group"><summary><span>🥜</span><b>Nuts and seeds</b><i>+</i></summary><p>These can add variety; consider allergies, choking risks for young children, and personal dietary needs.</p></details>
+        <details class="wellness-food-group"><summary><span>🫒</span><b>Healthy fats</b><i>+</i></summary><p>Use varied sources in a way that suits your meal and cultural food preferences.</p></details>
+      </div>
+    </section>
+
+    <section class="wellness-hydration">
+      <span class="wellness-hydration-icon" aria-hidden="true">💧</span><div><span class="wellness-eyebrow">HYDRATION AWARENESS</span><h2>Make fluids part of your day</h2><p>Water is a practical everyday choice. Unsweetened beverages can also fit many routines; limiting excessive sugary drinks may support general healthy habits. Fluid needs vary by person and situation. Follow clinician guidance if you have been asked to limit fluids.</p></div>
+    </section>
+
+    <section class="wellness-section">
+      <div class="wellness-section-heading"><div><span class="wellness-eyebrow">FLEXIBLE HABITS</span><h2>Healthy habits to keep in mind</h2></div></div>
+      <div class="wellness-habits-list">
+        <span>✓ Regular meals that work for your routine</span><span>✓ Variety across food groups</span><span>✓ Adequate hydration for your needs</span><span>✓ A variety of fruits and vegetables</span><span>✓ Limit excessive highly processed foods</span><span>✓ Limit excessive sugary drinks</span><span>✓ Include suitable regular physical activity</span>
+      </div>
+      <p class="wellness-mini-note">This page does not provide calorie-restricted plans for children or teenagers or disease-specific diets. Seek professional advice for individualized nutrition needs.</p>
+    </section>
+  </div>
+</section>
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/wellness.js') }}" defer></script>{% endblock %}

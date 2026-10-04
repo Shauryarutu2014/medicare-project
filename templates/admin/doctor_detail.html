@@ -1,6 +1,6 @@
 {% extends "admin/base.html" %}
-{% block title %}Dr. {{ doctor.full_name }} — AdminPanel{% endblock %}
-{% block page_title %}Doctor Detail{% endblock %}
+{% block title %}{{ doctor.full_name }} — AdminPanel{% endblock %}
+{% block page_title %}Professional Detail{% endblock %}
 
 {% block top_actions %}
 <a href="{{ url_for('admin_edit_doctor', doctor_id=doctor.id) }}" style="background:#4f46e5;color:#fff;border:none;border-radius:8px;padding:8px 18px;font-size:.88rem;font-weight:700;text-decoration:none;cursor:pointer">Edit</a>
@@ -50,10 +50,10 @@
   {% endif %}
   <div style="flex:1">
     <div class="det-name">
-      Dr. {{ doctor.full_name }}
+      {{ doctor.full_name }}
       <span class="badge badge-{{ doctor.status }}">{{ doctor.status|title }}</span>
     </div>
-    <div class="det-spec">{{ doctor.specialization }}</div>
+    <div class="det-spec">{{ doctor.profession or 'Profession not recorded — legacy record' }} · {{ doctor.specialization }}</div>
     <div class="det-qual">{{ doctor.qualification }} · {{ doctor.experience_years }} yrs · ₹{{ doctor.consultation_fee }}</div>
     <div class="approve-actions">
       {% if doctor.status != 'approved' %}
@@ -83,7 +83,12 @@
   <div class="card-header"><div class="card-title">Profile Information</div></div>
   <div class="card-content">
     <div class="info-grid">
-      <div class="info-item"><label>Registration Number</label><span>{{ doctor.registration_number }}</span></div>
+      <div class="info-item"><label>Professional Name</label><span>{{ doctor.full_name }}</span></div>
+      <div class="info-item"><label>Profession</label><span>{{ doctor.profession or 'Not recorded — legacy record' }}</span></div>
+      <div class="info-item"><label>National Regulatory Authority</label><span>{{ doctor.national_regulatory_authority or 'Not recorded — legacy record' }}</span></div>
+      <div class="info-item"><label>State / UT</label><span>{{ doctor.state_or_ut or 'Not recorded — legacy record' }}</span></div>
+      <div class="info-item"><label>State Registration Council / Authority</label><span>{{ doctor.state_registration_council or 'Not recorded — legacy record' }}</span></div>
+      <div class="info-item"><label>Professional Registration Number / Council Registration Number</label><span>{{ doctor.professional_registration_number or doctor.registration_number or '—' }}</span></div>
       <div class="info-item"><label>Qualification</label><span>{{ doctor.qualification }}</span></div>
       <div class="info-item"><label>Specialization</label><span>{{ doctor.specialization }}</span></div>
       <div class="info-item"><label>Experience</label><span>{{ doctor.experience_years }} years</span></div>
@@ -106,12 +111,16 @@
 <!-- Documents -->
 {% if doctor.documents %}
 <div class="card" style="margin-bottom:20px">
-  <div class="card-header"><div class="card-title">📄 Uploaded Documents ({{ doctor.documents|length }})</div></div>
+  <div class="card-header"><div class="card-title">📄 Registration Certificate and Other Supporting Documents ({{ doctor.documents|length }})</div></div>
   <div class="card-content">
     <div class="doc-grid">
       {% for doc in doctor.documents %}
       <div class="doc-card">
-        <div class="doc-card-label">{{ doc.doc_label or doc.doc_type }}</div>
+        <div class="doc-card-label">
+          {% if doc.doc_type == 'medical_cert' %}Registration Certificate / Professional Certificate
+          {% elif doc.doc_type == 'degree_cert' %}Professional Qualification / Degree Certificate
+          {% else %}{{ doc.doc_label or doc.doc_type }}{% endif %}
+        </div>
         {% set verification = doc_verifications.get(doc.id) if doc_verifications is defined else None %}
         {% set ext = doc.filename.rsplit('.', 1)[-1].lower() if '.' in doc.filename else '' %}
         {% if ext in ['jpg','jpeg','png','gif','webp'] and verification %}

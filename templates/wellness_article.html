@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}{{ article.title }} — Wellness Education{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wellness.css') }}">{% endblock %}
+{% block content %}
+<section class="wellness-page">
+  {% set wellness_current = article.title %}{% include "_wellness_nav.html" %}
+  <article class="section-container wellness-article-detail">
+    <span class="wellness-category-pill">{{ article.wellness_category.icon }} {{ article.wellness_category.name }}</span>
+    <h1>{{ article.title }}</h1><p class="wellness-article-summary">{{ article.summary }}</p>
+    <div class="wellness-article-body">{{ article.body }}</div>
+    <div class="wellness-article-actions"><a class="wellness-button wellness-button-light" href="{{ url_for('wellness_education') }}">← All articles</a><a class="wellness-button" href="{{ url_for('wellness_dashboard') }}">Wellness overview</a></div>
+  </article>
+</section>
+{% endblock %}

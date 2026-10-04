@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Panchakarma Awareness — Medicare{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wellness.css') }}">{% endblock %}
+{% block content %}
+<section class="wellness-page">
+  {% set wellness_current = "Panchakarma" %}{% include "_wellness_nav.html" %}
+  <div class="section-container">
+    <header class="wellness-page-heading">
+      <span class="wellness-eyebrow">TRADITIONAL PRACTICE · PROFESSIONAL SUPERVISION</span><h1>🧘 Panchakarma awareness</h1>
+      <p>Panchakarma refers to traditional Ayurvedic practices. This overview is for general awareness and contains no instructions for performing a procedure.</p>
+    </header>
+    <div class="wellness-critical-warning" role="alert"><span aria-hidden="true">⚠️</span><div><strong>{{ panchakarma_safety }}</strong><p>Procedures, individual suitability, and any preparation or follow-up must be assessed and supervised by an appropriately qualified practitioner.</p></div></div>
+
+    <section class="wellness-content-panel">
+      <div class="wellness-panel-mark">01 <span>INTRODUCTION</span></div>
+      <div><h2>What does Panchakarma mean?</h2>
+        <p>Panchakarma is a traditional Ayurvedic therapeutic framework commonly described through five classical procedures. Its role, terminology, and practices come from Ayurvedic tradition. It is not simply a general-purpose “detox” program, and this educational page is not a recommendation to undergo it.</p>
+        <p>Because some procedures can carry risk, it is considered a practitioner-supervised practice. A qualified practitioner must assess the person and determine whether any procedure is appropriate. The names below are included for recognition and context only.</p>
+      </div>
+    </section>
+
+    <section class="wellness-section">
+      <div class="wellness-section-heading"><div><span class="wellness-eyebrow">HIGH-LEVEL TRADITIONAL CONTEXT</span><h2>Five classical procedures</h2><p>No steps, products, or instructions for doing these procedures are provided here.</p></div></div>
+      <div class="wellness-procedure-grid">
+        {% for procedure in procedures %}
+        <article class="wellness-procedure-card">
+          <span class="wellness-procedure-icon" aria-hidden="true">{{ procedure.icon }}</span>
+          <span class="wellness-card-kicker">CLASSICAL PROCEDURE</span><h3>{{ procedure.name }}</h3>
+          <p>{{ procedure.description }}</p><p>{{ procedure.context }}</p>
+          <div class="wellness-safety-label"><span aria-hidden="true">ⓘ</span> Awareness only — professional assessment and supervision are essential.</div>
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+
+    <section class="wellness-section">
+      <div class="wellness-section-heading"><div><span class="wellness-eyebrow">OVERVIEW ONLY</span><h2>A supervised care pathway</h2><p>Select a stage to read why professional input matters at each point.</p></div></div>
+      <div class="wellness-timeline" id="wellness-timeline">
+        {% set timeline_steps = [
+          ("assessment", "Assessment", "A qualified practitioner reviews the person's circumstances and discusses possible risks and suitability."),
+          ("preparation", "Preparation", "Any preparation is individualized and determined by the supervising practitioner; this page does not provide a preparation plan."),
+          ("procedure", "Main procedure", "If a practitioner determines a procedure is appropriate, it is managed in an appropriate professional setting."),
+          ("post-care", "Post-procedure care", "Aftercare and recovery guidance, if applicable, are based on the person's needs and practitioner assessment."),
+          ("follow-up", "Follow-up", "Follow-up allows the practitioner to review the person's experience and address concerns.")
+        ] %}
+        <div class="wellness-timeline-buttons" role="tablist" aria-label="Panchakarma awareness stages">
+          {% for id, title, detail in timeline_steps %}
+          <button type="button" class="wellness-timeline-step{% if loop.first %} active{% endif %}" role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}" aria-controls="timeline-panel" data-step="{{ id }}" data-detail="{{ detail }}"><span>{{ "%02d"|format(loop.index) }}</span><b>{{ title }}</b></button>
+          {% endfor %}
+        </div>
+        <div class="wellness-timeline-detail" id="timeline-panel" role="tabpanel" aria-live="polite">{{ timeline_steps[0][2] }}</div>
+      </div>
+    </section>
+
+    <section class="wellness-safety-panel">
+      <div><span class="wellness-eyebrow">SAFETY &amp; AWARENESS</span><h2>Who should supervise?</h2><p>Panchakarma should never be treated as a do-it-yourself procedure. Seek a suitably qualified practitioner for assessment and appropriate medical advice when needed.</p></div>
+      <ul>
+        <li>Suitability differs between individuals.</li>
+        <li>Existing health conditions may affect suitability.</li>
+        <li>Medicines and other treatments should be reviewed with a professional.</li>
+        <li>Children, older adults, pregnant people, and people with health conditions require appropriate professional guidance.</li>
+        <li>Seek qualified medical advice for health concerns, especially if symptoms are serious or worsening.</li>
+      </ul>
+    </section>
+
+    <section class="wellness-section">
+      <div class="wellness-section-heading"><div><span class="wellness-eyebrow">CHECK THE CLAIM</span><h2>Myth versus fact</h2><p>Open a card to reveal the educational context.</p></div></div>
+      <div class="wellness-myth-grid">
+        {% for myth, fact in myths %}
+        <details class="wellness-myth-card"><summary><span class="wellness-myth-tag">MYTH</span><span>{{ myth }}</span><b aria-hidden="true">＋</b></summary><div class="wellness-myth-fact"><span class="wellness-fact-tag">FACT</span><p>{{ fact }}</p></div></details>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+</section>
+{% endblock %}
+{% block extra_scripts %}<script src="{{ url_for('static', filename='js/wellness.js') }}" defer></script>{% endblock %}

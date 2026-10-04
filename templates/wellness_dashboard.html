@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}Ayurveda &amp; Wellness — Medicare{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wellness.css') }}">{% endblock %}
+{% block content %}
+<section class="wellness-page">
+  {% set wellness_current = "Overview" %}{% include "_wellness_nav.html" %}
+  <div class="section-container">
+    <header class="wellness-hero">
+      <div class="wellness-hero-copy">
+        <span class="wellness-eyebrow">MEDICARE HEALTH AWARENESS</span>
+        <h1>Ayurveda <span>&amp;</span> Wellness</h1>
+        <p>Explore traditional wellbeing concepts alongside practical, general health education.</p>
+        <form class="wellness-search" action="{{ url_for('wellness_search') }}" method="get" role="search">
+          <label class="sr-only" for="wellness-home-search">Search wellness topics</label>
+          <span aria-hidden="true">⌕</span>
+          <input id="wellness-home-search" type="search" name="q" placeholder="Search herbs, nutrition, sleep, yoga…" required maxlength="100">
+          <button type="submit" class="wellness-button">Search</button>
+        </form>
+      </div>
+      <div class="wellness-hero-art" aria-hidden="true"><span>🌿</span><i>☀</i><b>◌</b></div>
+    </header>
+
+    <section class="wellness-section">
+      <div class="wellness-section-heading">
+        <div><span class="wellness-eyebrow">EXPLORE</span><h2>Your wellness library</h2>
+          <p>Choose a topic to explore. There are {{ article_count }} articles in the education library.</p></div>
+        <label class="wellness-filter-label">Filter topics
+          <select id="wellness-module-filter" class="wellness-select">
+            <option value="all">All topics</option>
+            <option value="traditional">Traditional wellness</option>
+            <option value="daily">Daily habits</option>
+            <option value="learning">Learning &amp; awareness</option>
+          </select>
+        </label>
+      </div>
+      <div class="wellness-module-grid" id="wellness-module-grid">
+        <a class="wellness-module-card wellness-tone-leaf" data-topic-group="traditional" href="{{ url_for('wellness_ayurveda') }}">
+          <span class="wellness-module-icon">🌿</span><span class="wellness-card-kicker">TRADITIONAL SYSTEM</span>
+          <h3>Ayurveda</h3><p>Learn traditional concepts, dosha awareness, everyday routines, food, and herbs.</p><span class="wellness-card-arrow">Explore Ayurveda <b>→</b></span>
+        </a>
+        <a class="wellness-module-card wellness-tone-blue" data-topic-group="traditional" href="{{ url_for('wellness_panchakarma') }}">
+          <span class="wellness-module-icon">🧘</span><span class="wellness-card-kicker">PRACTITIONER-SUPERVISED</span>
+          <h3>Panchakarma</h3><p>Read high-level traditional context, safety notes, and myth-versus-fact cards.</p><span class="wellness-card-arrow">Learn safely <b>→</b></span>
+        </a>
+        <a class="wellness-module-card wellness-tone-gold" data-topic-group="daily" href="{{ url_for('wellness_diet') }}">
+          <span class="wellness-module-icon">🥗</span><span class="wellness-card-kicker">FOOD &amp; NUTRITION</span>
+          <h3>Healthy Diet Plan</h3><p>Explore a balanced plate, flexible Indian meal ideas, and food groups.</p><span class="wellness-card-arrow">Build a meal <b>→</b></span>
+        </a>
+        <a class="wellness-module-card wellness-tone-lilac" data-topic-group="daily" href="{{ url_for('wellness_yoga') }}">
+          <span class="wellness-module-icon">🧘</span><span class="wellness-card-kicker">MOVEMENT &amp; ROUTINE</span>
+          <h3>Yoga &amp; Lifestyle</h3><p>Open Medicare's existing yoga pose library and explore everyday movement.</p><span class="wellness-card-arrow">View yoga <b>→</b></span>
+        </a>
+        <a class="wellness-module-card wellness-tone-coral" data-topic-group="learning" href="{{ url_for('wellness_quiz') }}">
+          <span class="wellness-module-icon">🧠</span><span class="wellness-card-kicker">EDUCATIONAL QUIZ</span>
+          <h3>Health Awareness Quiz</h3><p>Check what you know with short, multiple-choice learning quizzes.</p><span class="wellness-card-arrow">Start a quiz <b>→</b></span>
+        </a>
+        <a class="wellness-module-card wellness-tone-mint" data-topic-group="learning" href="{{ url_for('wellness_education') }}">
+          <span class="wellness-module-icon">📚</span><span class="wellness-card-kicker">READ &amp; LEARN</span>
+          <h3>Wellness Education</h3><p>Search articles on Ayurveda, Panchakarma, nutrition, sleep, and more.</p><span class="wellness-card-arrow">Browse articles <b>→</b></span>
+        </a>
+      </div>
+      <p class="wellness-empty-filter" id="wellness-empty-filter" hidden>No topics match this filter.</p>
+    </section>
+    <aside class="wellness-traditional-note"><span>🌱</span><p><strong>Learn with context.</strong> Traditional Ayurvedic concepts are presented as cultural and educational information, not as diagnoses or prescriptions.</p></aside>
+  </div>
+</section>
+{% endblock %}
+{% block extra_scripts %}
+<script>
+(() => {
+  const filter = document.getElementById('wellness-module-filter');
+  const cards = [...document.querySelectorAll('.wellness-module-card')];
+  const empty = document.getElementById('wellness-empty-filter');
+  filter.addEventListener('change', () => {
+    let visible = 0;
+    cards.forEach(card => {
+      const show = filter.value === 'all' || card.dataset.topicGroup === filter.value;
+      card.hidden = !show;
+      if (show) visible++;
+    });
+    empty.hidden = visible > 0;
+  });
+})();
+</script>
+{% endblock %}

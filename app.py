@@ -60,9 +60,11 @@ app.secret_key = os.environ.get("SESSION_SECRET", "medicare-dev-secret-key-2024"
 # ── PostgreSQL database ────────────────────────────────────────────────────────
 # Use a rotated development database connection stored as MEDICARE_DATABASE_URL.
 # Do not fall back to a database embedded in imported source code.
-DATABASE_URL = os.environ.get("postgresql+psycopg2://medicare_user:yC1TAL61d7zzJrul1nsdZshWdr4NrC7V@dpg-daegchmq1p3s7397p9gg-a.virginia-postgres.render.com/medicare_user")
+DATABASE_URL = os.environ.get("postgresql+psycopg2://medicare:nHF7zb5MZlr03YJvO86omruPu7ENaUzp@dpg-db1p36p42hec73dn41r0-a.virginia-postgres.render.com/medicare_3pm2")
 
-app.config["SQLALCHEMY_DATABASE_URI"] = "postgresql+psycopg2://medicare_user:yC1TAL61d7zzJrul1nsdZshWdr4NrC7V@dpg-daegchmq1p3s7397p9gg-a.virginia-postgres.render.com:5432/medicare_user?sslmode=require"
+app.config["SQLALCHEMY_DATABASE_URI"] = (
+    "postgresql+psycopg2://medicare:nHF7zb5MZlr03YJvO86omruPu7ENaUzp@dpg-db1p36p42hec73dn41r0-a.virginia-postgres.render.com:5432/medicare_3pm2?sslmode=require"
+)
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
     "pool_pre_ping": True,          # detect stale connections before use
@@ -1290,10 +1292,10 @@ ADMIN_DISPLAY = {
 }
 def get_db():
     return psycopg2.connect(
-        host="dpg-daegchmq1p3s7397p9gg-a.virginia-postgres.render.com",
-        database="medicare_user",
-        user="medicare_user",
-        password="yC1TAL61d7zzJrul1nsdZshWdr4NrC7V",
+        host="dpg-db1p36p42hec73dn41r0-a.virginia-postgres.render.com",
+        database="medicare_3pm2",
+        user="medicare",
+        password="nHF7zb5MZlr03YJvO86omruPu7ENaUzp",
         port="5432",
         sslmode="require"
     )

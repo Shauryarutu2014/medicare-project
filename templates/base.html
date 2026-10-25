@@ -29,6 +29,7 @@
       <li><a href="{{ url_for('index') }}" class="nav-link {% if request.endpoint == 'index' %}active{% endif %}">Home</a></li>
       {% if session.get('user_id') %}
         <li><a href="{{ url_for('dashboard') }}"   class="nav-link {% if request.endpoint == 'dashboard' %}active{% endif %}">Dashboard</a></li>
+        <li><a href="{{ url_for('patient_profile') }}" class="nav-link {% if request.endpoint in ['patient_profile','patient_profile_edit'] %}active{% endif %}">My Profile</a></li>
         <li>
           <span class="nav-user">
             <span class="user-avatar">{{ session.username[0].upper() }}</span>

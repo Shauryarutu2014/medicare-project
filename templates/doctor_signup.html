@@ -107,10 +107,6 @@
         <!-- PERSONAL INFO -->
         <div class="section-label">👤 Personal Information</div>
         <div class="form-group">
-          <label>Full Name <span class="required-star">*</span></label>
-          <input type="text" name="full_name" placeholder="Dr. John Smith" required />
-        </div>
-        <div class="form-group">
           <label>Date of Birth <span class="required-star">*</span></label>
           <input type="date" name="dob" required />
         </div>
@@ -135,20 +131,12 @@
         <div class="section-label">🏥 Professional Information</div>
 
         <div class="form-group">
+          <label>Full Name <span class="required-star">*</span></label>
+          <input type="text" name="full_name" placeholder="Your full name" required />
+        </div>
+        <div class="form-group">
           <label>Profession <span class="required-star">*</span></label>
           <input type="text" name="profession" maxlength="120" placeholder="For example, physician, dentist, nurse, or physiotherapist" required />
-        </div>
-        <div class="form-group">
-          <label>Years of Experience <span class="required-star">*</span></label>
-          <input type="number" name="experience_years" min="0" placeholder="5" required />
-        </div>
-
-<!-- CREDENTIALS -->
-        <div class="section-label">🏥 Medical Credentials</div>
-
-        <div class="form-group">
-          <label>Medical Registration Number <span class="required-star">*</span></label>
-          <input type="text" name="registration_number" placeholder="MCI-123456" required />
         </div>
         <div class="form-group">
           <label>Years of Experience <span class="required-star">*</span></label>
@@ -183,6 +171,38 @@
           </div>
           <label for="specialization_other" style="margin-top:10px;font-weight:500">Other specialization / professional role</label>
           <input type="text" id="specialization_other" name="specialization_other" maxlength="150" placeholder="Add the exact name if it is not listed above" />
+        </div>
+
+        <!-- REGULATORY INFORMATION -->
+        <div class="section-label">🏛️ Regulatory Information</div>
+        <div class="form-group full-width">
+          <label>National Regulatory Authority / Professional Council <span class="required-star">*</span></label>
+          <select id="national_regulatory_authority" name="national_regulatory_authority" required>
+            <option value="" selected disabled>Select the authority that applies to your profession</option>
+            {% for authority in regulatory_authority_options %}
+            <option value="{{ authority }}">{{ authority }}</option>
+            {% endfor %}
+          </select>
+          <small>Select the regulatory authority under which you are registered.</small>
+        </div>
+        <div class="form-group">
+          <label>State / Union Territory <span class="required-star">*</span></label>
+          <select name="state_or_ut" required>
+            <option value="" selected disabled>Select State / UT</option>
+            {% for state_or_ut in state_or_ut_options %}
+            <option value="{{ state_or_ut }}">{{ state_or_ut }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label id="state_registration_council_label">State Registration Council / Authority Name <span class="required-star">*</span></label>
+          <input id="state_registration_council" type="text" name="state_registration_council" maxlength="180" placeholder="For example, Maharashtra Medical Council" required />
+          <small id="state_registration_council_help">Enter the state-level authority shown on your registration certificate.</small>
+        </div>
+        <div class="form-group full-width">
+          <label>Professional Registration Number / Council Registration Number <span class="required-star">*</span></label>
+          <input type="text" name="professional_registration_number" maxlength="150" autocomplete="off" required />
+          <small>Enter the registration number exactly as shown on your professional registration certificate. For example, if your certificate contains an MCI registration number, enter the MCI number.</small>
         </div>
 
         <!-- HOSPITAL -->
@@ -345,6 +365,23 @@
 </div>
 
 <script>
+const authoritySelect = document.getElementById('national_regulatory_authority');
+const councilInput = document.getElementById('state_registration_council');
+const councilLabel = document.getElementById('state_registration_council_label');
+const councilHelp = document.getElementById('state_registration_council_help');
+function updateCouncilRequirement() {
+  const rci = authoritySelect.value === 'Rehabilitation Council of India (RCI)';
+  councilInput.required = !rci;
+  councilLabel.innerHTML = rci
+    ? 'State Registration Council / Authority (if applicable)'
+    : 'State Registration Council / Authority Name <span class="required-star">*</span>';
+  councilHelp.textContent = rci
+    ? 'RCI maintains the professional register; enter a state-level authority only if one also applies.'
+    : 'Enter the state-level authority shown on your registration certificate.';
+}
+authoritySelect.addEventListener('change', updateCouncilRequirement);
+updateCouncilRequirement();
+
 document.getElementById('doctorSignupForm').addEventListener('submit', function(e) {
   // Require at least one qualification
   const quals = document.querySelectorAll('input[name="qualification_multi"]:checked');

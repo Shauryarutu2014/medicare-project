@@ -19,6 +19,9 @@
   <h1 id="verification-title">Registration Successful!</h1>
   <p id="verification-message">Your {{ 'doctor' if owner_type == 'doctor' else 'seller' }} registration has been submitted successfully. Your documents are now being verified by Medicare AI.</p>
   <span id="overall-status" class="status-pill">Loading status…</span>
+  {% if owner_type == 'doctor' %}
+  <p><strong>Professional registration verification:</strong> <span id="registration-status">{{ payload.regulatory_verification_status or 'Pending Verification' }}</span></p>
+  {% endif %}
   <p><strong>Estimated verification time: 2–5 minutes</strong><br>Please keep this page open. The status below is read from the Medicare database.</p>
   <ul class="timeline">
     <li id="step-pending">AI Verification Pending</li>
@@ -38,6 +41,8 @@ function renderStatus(data){
   const status = data.overall_status || 'pending_ai_review';
   const pill = document.getElementById('overall-status');
   pill.textContent = labels[status] || status.replaceAll('_',' ');
+  const registrationStatus = document.getElementById('registration-status');
+  if(registrationStatus) registrationStatus.textContent = data.regulatory_verification_status || 'Pending Verification';
   pill.className = 'status-pill ' + (status === 'admin_approved' ? 'done' : (status === 'requires_admin_review' ? 'flagged' : (status === 'ai_failed' ? 'failed' : '')));
   document.querySelectorAll('.timeline li').forEach(el=>el.classList.remove('active'));
   if(status === 'pending_ai_review') document.getElementById('step-pending').classList.add('active');

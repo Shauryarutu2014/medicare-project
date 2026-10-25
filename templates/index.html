@@ -1,6 +1,42 @@
 {% extends "base.html" %}
 {% block title %}Medicare — Your Trusted Health Partner{% endblock %}
 
+{% block extra_head %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+<style>
+.emergency-help { padding: 56px 0; background: #fff1f2; }
+.emergency-help-card { max-width: 820px; margin: auto; padding: 28px; background: #fff; border: 1px solid #fecdd3; border-radius: 18px; box-shadow: 0 8px 28px rgba(127,29,29,.08); }
+.emergency-help-card h2 { margin: 8px 0; color: #881337; }
+.emergency-help-card > p { color: #475569; }
+.emergency-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 18px 0; }
+.emergency-fields label { display: grid; gap: 6px; font-weight: 700; color: #334155; }
+.emergency-fields input { width: 100%; box-sizing: border-box; padding: 11px 12px; border: 1px solid #cbd5e1; border-radius: 9px; font: inherit; }
+#emergency-submit { background: #be123c; color: #fff; border: 0; border-radius: 9px; padding: 12px 17px; font-weight: 800; cursor: pointer; }
+#emergency-submit:disabled { opacity: .65; cursor: wait; }
+#emergency-cancel { margin: 8px 0; padding: 9px 12px; border: 1px solid #be123c; border-radius: 8px; background: #fff; color: #9f1239; font-weight: 800; cursor: pointer; }
+#emergency-cancel:disabled { opacity: .65; cursor: wait; }
+#emergency-status { min-height: 24px; font-weight: 700; }
+.emergency-warning { border-top: 1px solid #ffe4e6; padding-top: 12px; font-weight: 600; }
+.emergency-warning a { color: #be123c; font-weight: 900; }
+.emergency-doctor-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 16px 0; }
+.emergency-doctors-heading { grid-column: 1 / -1; margin: 4px 0; color: #881337; font-size: 1rem; }
+.emergency-doctor-card { min-width: 0; padding: 16px; border: 1px solid #e2e8f0; border-radius: 14px; background: #f8fafc; }
+.emergency-doctor-card h3 { margin: 0 0 8px; font-size: 1.05rem; color: #0f172a; }
+.emergency-doctor-card p { margin: 5px 0; color: #475569; overflow-wrap: anywhere; }
+.emergency-doctor-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.emergency-doctor-actions a { display: inline-block; padding: 8px 12px; border-radius: 9px; background: #e0ecff; color: #1747a6; font-weight: 700; text-decoration: none; }
+.emergency-manual-location { margin:12px 0; padding:14px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:12px; }
+.emergency-map { min-height:320px; margin-top:14px; border:1px solid #cbd5e1; border-radius:12px; overflow:hidden; }
+.emergency-tracking-note { color:#475569; font-size:.9rem; }
+#emergency-route-summary { margin: 10px 0; padding: 12px; border-radius: 10px; background: #eff6ff; color: #1e3a8a; font-weight: 700; }
+#emergency-map-recenter { padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 8px; background: #fff; color: #1e293b; font-weight: 700; cursor: pointer; }
+.emergency-map-legend { color:#475569; font-size:.85rem; }
+#manual-location-toggle,#manual-location-submit { margin:8px 8px 8px 0; padding:9px 12px; border:1px solid #cbd5e1; border-radius:8px; background:#fff; color:#1e293b; font-weight:700; cursor:pointer; }
+@media(max-width:640px) { .emergency-fields { grid-template-columns: 1fr; } .emergency-help-card { padding: 20px; } }
+</style>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" defer></script>
+{% endblock %}
+
 {% block content %}
 
 <!-- ── Hero ──────────────────────────────────────────────── -->
@@ -60,6 +96,44 @@
       <div class="hero-float hero-float-1"><span>❤️</span> Heart Rate Normal</div>
       <div class="hero-float hero-float-2"><span>🧘</span> Daily Yoga</div>
       <div class="hero-float hero-float-3"><span>💊</span> Smart Medicine</div>
+    </div>
+  </div>
+</section>
+
+<section class="emergency-help" id="emergency-help" aria-labelledby="emergency-title">
+  <div class="section-container">
+    <div class="emergency-help-card">
+      <span class="section-tag">Emergency Help</span>
+      <h2 id="emergency-title">Request nearby doctor contact</h2>
+      <p>Share your GPS location so Medicare can match you with an opted-in, verified doctor who is on duty and has recently reported a device location. Your location is shared with the assigned doctor while this page remains open.</p>
+      <form id="emergency-request-form">
+        <div class="emergency-fields">
+          <label>Name<input type="text" name="name" maxlength="120" autocomplete="name" required></label>
+          <label>Mobile number<input type="tel" name="mobile" maxlength="20" autocomplete="tel" inputmode="tel" required></label>
+        </div>
+        <button type="submit" id="emergency-submit">Share location and request help</button>
+      </form>
+      <button type="button" id="manual-location-toggle">Enter coordinates manually</button>
+      <div class="emergency-manual-location" id="manual-location-panel" hidden>
+        <p>Use decimal GPS coordinates from your device or another trusted source. Medicare does not infer or fabricate coordinates from an address.</p>
+        <div class="emergency-fields">
+          <label>Latitude<input type="number" id="manual-latitude" min="-90" max="90" step="any" inputmode="decimal"></label>
+          <label>Longitude<input type="number" id="manual-longitude" min="-180" max="180" step="any" inputmode="decimal"></label>
+        </div>
+        <button type="button" id="manual-location-submit">Use these coordinates</button>
+      </div>
+      <p id="emergency-status" role="status" aria-live="polite">Location is requested only after you press the button.</p>
+      <button type="button" id="emergency-cancel" hidden>Cancel this emergency request</button>
+      <div id="emergency-doctors" class="emergency-doctor-list" aria-label="Assigned verified doctor" hidden></div>
+      <div id="emergency-tracking" hidden>
+        <p class="emergency-tracking-note" id="emergency-map-status" role="status"></p>
+        <p class="emergency-map-legend">Blue marker: patient · Green marker: assigned doctor</p>
+        <p id="emergency-route-summary" role="status">A road route and ETA are shown only when both locations and the routing service are available.</p>
+        <button type="button" id="emergency-map-recenter">Recenter map</button>
+        <div id="emergency-map" class="emergency-map" aria-label="Patient and assigned doctor locations"></div>
+        <p class="emergency-tracking-note">Road routing uses the public OSRM demo service and OpenStreetMap tiles. The routing service receives both coordinates; route and ETA may be unavailable or inaccurate. Do not rely on this prototype for emergency response.</p>
+      </div>
+      <p class="emergency-warning">For a life-threatening emergency in India, call 112 immediately. Medicare cannot guarantee a doctor's attendance or replace official emergency services. A reported status or location is not proof of physical travel or arrival. <a href="tel:112">Call 112</a>.</p>
     </div>
   </div>
 </section>
@@ -325,4 +399,479 @@
   </div>
 </section>
 
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(() => {
+  const form = document.getElementById("emergency-request-form");
+  if (!form) return;
+  const statusEl = document.getElementById("emergency-status");
+  const doctorsEl = document.getElementById("emergency-doctors");
+  const submit = document.getElementById("emergency-submit");
+  const cancelButton = document.getElementById("emergency-cancel");
+  const manualSubmit = document.getElementById("manual-location-submit");
+  const manualPanel = document.getElementById("manual-location-panel");
+  const trackingPanel = document.getElementById("emergency-tracking");
+  const mapStatus = document.getElementById("emergency-map-status");
+  let requestToken = null;
+  let watchId = null;
+  let statusTimer = null;
+  let currentStatus = null;
+  let requestInProgress = false;
+  let statusRestorePending = false;
+  let map = null;
+  let patientMarker = null;
+  let doctorMarker = null;
+  let routeLayer = null;
+  let routeController = null;
+  let routeRequestId = 0;
+  let lastRouteKey = "";
+  let hasInitialMapView = false;
+  let hasInitialRouteView = false;
+  const routeSummary = document.getElementById("emergency-route-summary");
+  const recenterButton = document.getElementById("emergency-map-recenter");
+  const TOKEN_KEY = "medicareEmergencyTrackingToken";
+  const FINAL_STATUSES = new Set(["closed", "cancelled"]);
+  const DOCTOR_TRACKING_STATUSES = new Set(["notified", "responded", "en_route", "arrived"]);
+
+  try { requestToken = sessionStorage.getItem(TOKEN_KEY); } catch (_) {}
+
+  function updateSubmitState() {
+    const caseStillOpen = Boolean(requestToken && currentStatus && !FINAL_STATUSES.has(currentStatus));
+    submit.disabled = requestInProgress || statusRestorePending || caseStillOpen;
+  }
+
+  function stopStatusPolling() {
+    if (statusTimer !== null) window.clearInterval(statusTimer);
+    statusTimer = null;
+  }
+
+  function ensureStatusPolling() {
+    if (statusTimer === null && requestToken) {
+      statusTimer = window.setInterval(pollStatus, 15000);
+    }
+  }
+
+  function createRequestToken() {
+    if (!window.crypto || !window.crypto.getRandomValues) {
+      throw new Error("Secure request protection is unavailable in this browser. Please call 112 for life-threatening emergencies.");
+    }
+    const bytes = new Uint8Array(32);
+    window.crypto.getRandomValues(bytes);
+    let binary = "";
+    bytes.forEach(byte => { binary += String.fromCharCode(byte); });
+    return window.btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  }
+
+  function beginRequest() {
+    const caseStillOpen = Boolean(requestToken && currentStatus && !FINAL_STATUSES.has(currentStatus));
+    if (requestInProgress || statusRestorePending || caseStillOpen) return false;
+    requestInProgress = true;
+    submit.disabled = true;
+    manualSubmit.disabled = true;
+    return true;
+  }
+
+  function finishRequest() {
+    requestInProgress = false;
+    manualSubmit.disabled = false;
+    updateSubmitState();
+  }
+
+  async function send(url, payload) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload)
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(body.error || "The request could not be completed.");
+      error.status = response.status;
+      throw error;
+    }
+    return body;
+  }
+
+  function clearPatientWatch() {
+    if (watchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+  }
+
+  function watchLocation() {
+    if (!navigator.geolocation || watchId !== null || !requestToken) return;
+    watchId = navigator.geolocation.watchPosition(position => {
+      const {latitude, longitude, accuracy} = position.coords;
+      if (
+        !Number.isFinite(latitude) || !Number.isFinite(longitude)
+        || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180
+        || !Number.isFinite(accuracy) || accuracy <= 0 || accuracy > 10000
+      ) {
+        mapStatus.textContent = "Your GPS fix is invalid or too imprecise. Waiting for a better location.";
+        return;
+      }
+      send("/emergency/location", {
+        token: requestToken,
+        latitude,
+        longitude
+      }).catch(() => {
+        mapStatus.textContent = "Your location update failed. The doctor will not see an old position as live.";
+      });
+    }, () => {
+      mapStatus.textContent = "Your location is unavailable or stale. The doctor will not see an old position as live.";
+    }, {enableHighAccuracy: true, maximumAge: 10000, timeout: 15000});
+  }
+
+  function renderAssignedDoctor(doctor, status) {
+    doctorsEl.replaceChildren();
+    if (!doctor) {
+      doctorsEl.hidden = true;
+      return;
+    }
+    doctorsEl.hidden = false;
+    const card = document.createElement("article");
+    card.className = "emergency-doctor-card";
+    const title = document.createElement("h3");
+    title.textContent = `${doctor.full_name || "Assigned doctor"} · ${doctor.verified ? "Verified" : "Verification unavailable"}`;
+    card.appendChild(title);
+    [
+      doctor.specialization,
+      `Dispatch status: ${String(status || "assigned").replaceAll("_", " ")}`,
+      doctor.hospital ? `Hospital / clinic: ${doctor.hospital}` : null,
+      doctor.address ? `Address: ${doctor.address}` : null,
+      doctor.distance_km != null ? `${Number(doctor.distance_km).toFixed(1)} km away (straight-line distance)` : null
+    ].filter(Boolean).forEach(text => {
+      const line = document.createElement("p");
+      line.textContent = text;
+      card.appendChild(line);
+    });
+    const actions = document.createElement("div");
+    actions.className = "emergency-doctor-actions";
+    if (doctor.phone) {
+      const phone = String(doctor.phone).trim();
+      const contact = document.createElement("a");
+      contact.href = `tel:${phone.replace(/[^\d+]/g, "")}`;
+      contact.textContent = `Call assigned doctor: ${phone}`;
+      actions.appendChild(contact);
+    }
+    if (doctor.maps_url) {
+      try {
+        const mapUrl = new URL(doctor.maps_url);
+        if (mapUrl.protocol === "https:" && mapUrl.hostname === "www.google.com") {
+          const directions = document.createElement("a");
+          directions.href = mapUrl.href;
+          directions.target = "_blank";
+          directions.rel = "noopener noreferrer";
+          directions.textContent = "Directions to registered clinic";
+          actions.appendChild(directions);
+        }
+      } catch (_) {}
+    }
+    card.appendChild(actions);
+    doctorsEl.appendChild(card);
+  }
+
+  function removeRoute() {
+    routeRequestId += 1;
+    if (routeController) routeController.abort();
+    routeController = null;
+    lastRouteKey = "";
+    if (routeLayer && map) map.removeLayer(routeLayer);
+    routeLayer = null;
+  }
+
+  async function updateRoadRoute(patient, doctorLocation) {
+    const key = [
+      doctorLocation.longitude, doctorLocation.latitude,
+      patient.longitude, patient.latitude
+    ].map(value => Number(value).toFixed(5)).join(",");
+    if (key === lastRouteKey) return;
+    lastRouteKey = key;
+    if (routeController) routeController.abort();
+    if (routeLayer) map.removeLayer(routeLayer);
+    routeLayer = null;
+    const requestId = ++routeRequestId;
+    routeController = new AbortController();
+    routeSummary.textContent = "Updating road route and estimated arrival…";
+    const url = `https://router.project-osrm.org/route/v1/driving/${doctorLocation.longitude},${doctorLocation.latitude};${patient.longitude},${patient.latitude}?overview=full&geometries=geojson&steps=false`;
+    try {
+      const response = await fetch(url, {
+        signal: routeController.signal,
+        headers: {Accept: "application/json"}
+      });
+      if (!response.ok) throw new Error("Routing service unavailable.");
+      const body = await response.json();
+      const route = body.code === "Ok" && Array.isArray(body.routes) ? body.routes[0] : null;
+      if (
+        requestId !== routeRequestId || !route
+        || !Number.isFinite(route.distance) || !Number.isFinite(route.duration)
+        || !route.geometry || !Array.isArray(route.geometry.coordinates)
+        || route.geometry.coordinates.length < 2
+      ) throw new Error("No road route is available between these locations.");
+      routeLayer = window.L.geoJSON(route.geometry, {
+        style: {color: "#2563eb", weight: 6, opacity: 0.88}
+      }).addTo(map);
+      const etaMinutes = Math.ceil(route.duration / 60);
+      routeSummary.textContent =
+        `Road route: ${(route.distance / 1000).toFixed(1)} km · estimated ${etaMinutes} min. Refreshed ${new Date().toLocaleTimeString()}.`;
+      if (!hasInitialRouteView) {
+        map.fitBounds(routeLayer.getBounds(), {padding: [36, 36], maxZoom: 15});
+        hasInitialRouteView = true;
+      }
+    } catch (error) {
+      if (error.name === "AbortError" || requestId !== routeRequestId) return;
+      lastRouteKey = "";
+      routeSummary.textContent = "Road route and ETA are unavailable. No route or travel time has been guessed.";
+    } finally {
+      if (requestId === routeRequestId) routeController = null;
+    }
+  }
+
+  function renderMap(patient, doctorLocation, doctorStale, patientStale = true, patientRedacted = false, doctorAssigned = Boolean(doctorLocation)) {
+    trackingPanel.hidden = false;
+    if (!patient || !Number.isFinite(Number(patient.latitude)) || !Number.isFinite(Number(patient.longitude))) {
+      removeRoute();
+      mapStatus.textContent = patientRedacted
+        ? "Patient contact details and coordinates were redacted after 30 days. Location sharing has ended."
+        : "Patient location is unavailable.";
+      routeSummary.textContent = "A road route and ETA cannot be shown without a patient location.";
+      return;
+    }
+    const patientPoint = [Number(patient.latitude), Number(patient.longitude)];
+    const doctorPoint = doctorLocation
+      && Number.isFinite(Number(doctorLocation.latitude))
+      && Number.isFinite(Number(doctorLocation.longitude))
+      ? [Number(doctorLocation.latitude), Number(doctorLocation.longitude)] : null;
+    const mapMessages = [];
+    if (!doctorAssigned) {
+      mapMessages.push("No active doctor assignment is available; only the patient's last shared location is shown.");
+    } else if (doctorStale || !doctorPoint) {
+      mapMessages.push("The assigned doctor's live location is stale or unavailable; only the patient's location is shown.");
+    } else {
+      mapMessages.push(`Doctor location last updated: ${doctorLocation.updated_at}${doctorLocation.accuracy_meters != null ? ` · accuracy ±${Math.round(doctorLocation.accuracy_meters)} m` : ""}`);
+    }
+    if (patientStale) {
+      mapMessages.push(`Patient location last shared ${patient.updated_at}; it is stale and will not be used for routing.`);
+    }
+    mapStatus.textContent = mapMessages.join(" ");
+    if (!window.L) {
+      mapStatus.textContent += " Map tiles could not be loaded in this browser.";
+      return;
+    }
+    if (!map) {
+      map = window.L.map("emergency-map");
+      window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution: "&copy; OpenStreetMap contributors"
+      }).addTo(map);
+    }
+    if (patientMarker) map.removeLayer(patientMarker);
+    if (doctorMarker) {
+      map.removeLayer(doctorMarker);
+      doctorMarker = null;
+    }
+    patientMarker = window.L.marker(patientPoint, {
+      icon: window.L.divIcon({
+        className: "",
+        html: '<span style="display:block;width:18px;height:18px;border:3px solid white;border-radius:50%;background:#2563eb;box-shadow:0 1px 6px #334155"></span>',
+        iconSize: [24, 24],
+        iconAnchor: [12, 12]
+      })
+    }).addTo(map).bindPopup(patientStale ? "Patient's last shared location (stale)" : "Patient's latest shared location");
+    const points = [patientPoint];
+    if (doctorPoint && !doctorStale) {
+      doctorMarker = window.L.marker(doctorPoint, {
+        icon: window.L.divIcon({
+          className: "",
+          html: '<span style="display:block;width:18px;height:18px;border:3px solid white;border-radius:50%;background:#16a34a;box-shadow:0 1px 6px #334155"></span>',
+          iconSize: [24, 24],
+          iconAnchor: [12, 12]
+        })
+      }).addTo(map).bindPopup("Assigned doctor's latest reported location");
+      points.push(doctorPoint);
+    }
+    if (patientStale || doctorStale || !doctorPoint) {
+      removeRoute();
+      routeSummary.textContent = "Road route and ETA are hidden until both locations are recent.";
+    } else {
+      updateRoadRoute(patient, doctorLocation);
+    }
+    if (!hasInitialMapView) {
+      if (points.length > 1) map.fitBounds(points, {padding: [30, 30], maxZoom: 14});
+      else map.setView(patientPoint, 13);
+      hasInitialMapView = true;
+    }
+    window.setTimeout(() => map.invalidateSize(), 50);
+  }
+
+  recenterButton.addEventListener("click", () => {
+    if (!map) return;
+    if (routeLayer) map.fitBounds(routeLayer.getBounds(), {padding: [36, 36], maxZoom: 15});
+    else if (patientMarker && doctorMarker) {
+      map.fitBounds([patientMarker.getLatLng(), doctorMarker.getLatLng()], {padding: [30, 30]});
+    } else if (patientMarker) {
+      map.setView(patientMarker.getLatLng(), Math.max(map.getZoom(), 13));
+    }
+  });
+
+  function showTracking(data) {
+    renderAssignedDoctor(data.doctor, data.status);
+    currentStatus = data.status || currentStatus;
+    const isFinal = FINAL_STATUSES.has(currentStatus);
+    cancelButton.hidden = !requestToken || isFinal;
+    if (data.patient_data_redacted) clearPatientWatch();
+    else if (DOCTOR_TRACKING_STATUSES.has(currentStatus)) watchLocation();
+    else clearPatientWatch();
+    if (isFinal) stopStatusPolling();
+    else ensureStatusPolling();
+    updateSubmitState();
+    if (data.doctor || data.doctor_location || data.patient_location || data.patient_data_redacted) {
+      renderMap(
+        data.patient_location,
+        data.doctor_location,
+        data.location_stale,
+        data.patient_location_stale,
+        data.patient_data_redacted,
+        Boolean(data.doctor)
+      );
+    }
+  }
+
+  async function pollStatus() {
+    if (!requestToken) return null;
+    try {
+      const result = await send("/emergency/status", {token: requestToken});
+      statusEl.textContent = result.message;
+      showTracking(result);
+      return result;
+    } catch (error) {
+      if (error.status === 404) {
+        currentStatus = null;
+        cancelButton.hidden = true;
+        clearPatientWatch();
+        stopStatusPolling();
+        statusEl.textContent = "No saved emergency request was found. Submit again to retry safely.";
+        updateSubmitState();
+      } else {
+        statusEl.textContent = error.message;
+      }
+      return null;
+    }
+  }
+
+  async function requestEmergency(latitude, longitude, alreadyStarted = false) {
+    if (!alreadyStarted && !beginRequest()) return;
+    if (alreadyStarted && !requestInProgress) return;
+    stopStatusPolling();
+    clearPatientWatch();
+    doctorsEl.replaceChildren();
+    doctorsEl.hidden = true;
+    trackingPanel.hidden = true;
+    cancelButton.hidden = true;
+    statusEl.textContent = "Creating an emergency request using the location you provided…";
+    try {
+      if (!requestToken || FINAL_STATUSES.has(currentStatus)) {
+        requestToken = createRequestToken();
+        currentStatus = null;
+        try { sessionStorage.setItem(TOKEN_KEY, requestToken); } catch (_) {}
+      }
+      const values = Object.fromEntries(new FormData(form));
+      const result = await send("/emergency/request", {
+        token: requestToken,
+        name: values.name,
+        mobile: values.mobile,
+        latitude,
+        longitude
+      });
+      requestToken = result.token;
+      try { sessionStorage.setItem(TOKEN_KEY, requestToken); } catch (_) {}
+      statusEl.textContent = result.message;
+      showTracking(result);
+      form.reset();
+      manualPanel.hidden = true;
+    } catch (error) {
+      statusEl.textContent = error.message + " If this is life-threatening, call 112.";
+    } finally {
+      finishRequest();
+    }
+  }
+
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (!beginRequest()) return;
+    if (!navigator.geolocation) {
+      finishRequest();
+      statusEl.textContent = "Location access is not available in this browser. Enter coordinates manually or call 112 for immediate help.";
+      manualPanel.hidden = false;
+      return;
+    }
+    statusEl.textContent = "Requesting your location permission so Medicare can match nearby on-duty doctors…";
+    navigator.geolocation.getCurrentPosition(
+      position => requestEmergency(position.coords.latitude, position.coords.longitude, true),
+      error => {
+        finishRequest();
+        statusEl.textContent = error.code === 1
+          ? "Location permission was denied. Enter coordinates manually or call 112 for immediate help."
+          : "GPS location is unavailable. Enter coordinates manually or call 112 for immediate help.";
+        manualPanel.hidden = false;
+      },
+      {enableHighAccuracy: true, timeout: 20000, maximumAge: 0}
+    );
+  });
+
+  document.getElementById("manual-location-toggle").addEventListener("click", () => {
+    manualPanel.hidden = !manualPanel.hidden;
+  });
+  document.getElementById("manual-location-submit").addEventListener("click", () => {
+    const latitude = Number(document.getElementById("manual-latitude").value);
+    const longitude = Number(document.getElementById("manual-longitude").value);
+    if (!Number.isFinite(latitude) || !Number.isFinite(longitude)
+      || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180) {
+      statusEl.textContent = "Enter valid decimal latitude and longitude coordinates.";
+      return;
+    }
+    requestEmergency(latitude, longitude);
+  });
+
+  cancelButton.addEventListener("click", async () => {
+    if (!requestToken || requestInProgress || FINAL_STATUSES.has(currentStatus)) return;
+    if (!window.confirm("Cancel this emergency request? If this is life-threatening, call 112.")) return;
+    requestInProgress = true;
+    submit.disabled = true;
+    manualSubmit.disabled = true;
+    cancelButton.disabled = true;
+    clearPatientWatch();
+    try {
+      const result = await send("/emergency/cancel", {token: requestToken});
+      currentStatus = result.status;
+      statusEl.textContent = result.message;
+      renderAssignedDoctor(null, result.status);
+      if (doctorMarker && map) map.removeLayer(doctorMarker);
+      doctorMarker = null;
+      cancelButton.hidden = true;
+      stopStatusPolling();
+      await pollStatus();
+    } catch (error) {
+      statusEl.textContent = error.message;
+      if (DOCTOR_TRACKING_STATUSES.has(currentStatus)) watchLocation();
+    } finally {
+      requestInProgress = false;
+      manualSubmit.disabled = false;
+      cancelButton.disabled = false;
+      updateSubmitState();
+    }
+  });
+
+  if (requestToken) {
+    statusRestorePending = true;
+    updateSubmitState();
+    pollStatus().finally(() => {
+      statusRestorePending = false;
+      updateSubmitState();
+    });
+  }
+  window.addEventListener("pagehide", clearPatientWatch);
+})();
+</script>
 {% endblock %}

@@ -1,0 +1,100 @@
+{% extends "admin/base.html" %}
+{% block title %}Patient Reviews — AdminPanel{% endblock %}
+{% block page_title %}Patient Reviews{% endblock %}
+
+{% block head %}
+<style>
+.reviews-intro { color: var(--text-muted); margin: 0 0 16px; }
+.reviews-filter { display: flex; gap: 10px; align-items: center; margin-bottom: 16px; }
+.reviews-filter select,.reviews-filter button { border: 1px solid var(--border); border-radius: 8px; padding: 8px 11px; background: var(--surface); color: var(--text); }
+.reviews-filter button { background: var(--primary); border: 0; color: #fff; font-weight: 700; cursor: pointer; }
+.reviews-table-wrap { overflow-x: auto; }
+.reviews-table { width: 100%; border-collapse: collapse; min-width: 760px; }
+.reviews-table th,.reviews-table td { padding: 12px 14px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.reviews-table th { color: var(--text-muted); font-size: .77rem; text-transform: uppercase; letter-spacing: .05em; }
+.reviews-rating { color: #b45309; font-weight: 800; white-space: nowrap; }
+.review-copy { min-width: 240px; max-width: 540px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text); }
+.review-date { white-space: nowrap; color: var(--text-muted); font-size: .86rem; }
+.review-status-badge { display: inline-block; border-radius: 99px; padding: 4px 9px; background: #dcfce7; color: #166534; font-size: .77rem; font-weight: 700; }
+.review-status-badge.hidden { background: #fef3c7; color: #92400e; }
+.review-moderate { border: 0; border-radius: 7px; padding: 7px 10px; cursor: pointer; font-weight: 700; color: #fff; background: #b91c1c; white-space: nowrap; }
+.review-moderate.restore { background: #15803d; }
+.review-action-buttons { display: flex; gap: 7px; }
+.review-action-buttons form { margin: 0; }
+.review-empty { padding: 25px; color: var(--text-muted); text-align: center; }
+.review-pagination { display: flex; justify-content: space-between; align-items: center; padding-top: 14px; color: var(--text-muted); }
+.review-pagination a { color: var(--primary); font-weight: 700; text-decoration: none; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="card-header">
+    <div class="card-title">Review moderation</div>
+    <div class="card-description">Reviews publish automatically. Use this page to investigate patient reports and hide or restore content.</div>
+  </div>
+  <div class="card-content">
+    <p class="reviews-intro">Patient names and contact details are not shown here.</p>
+    <form class="reviews-filter" method="get">
+      <label for="review-status">Status</label>
+      <select id="review-status" name="status">
+        <option value="" {% if not status_filter %}selected{% endif %}>All reviews</option>
+        <option value="reported" {% if status_filter == 'reported' %}selected{% endif %}>Reported</option>
+        <option value="pending" {% if status_filter == 'pending' %}selected{% endif %}>Pending (legacy)</option>
+        <option value="published" {% if status_filter == 'published' %}selected{% endif %}>Published</option>
+        <option value="hidden" {% if status_filter == 'hidden' %}selected{% endif %}>Hidden</option>
+      </select>
+      <button type="submit">Filter</button>
+    </form>
+    {% if reviews %}
+    <div class="reviews-table-wrap">
+      <table class="reviews-table">
+        <thead><tr><th>Professional</th><th>Rating</th><th>Review and reports</th><th>Date</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>
+          {% for review in reviews %}
+          <tr>
+            <td>{{ review.doctor.full_name }}<br><small>{{ review.doctor.profession or 'Doctor' }}</small></td>
+            <td class="reviews-rating" aria-label="{{ review.rating }} out of 5 stars">{{ '★' * review.rating }}{{ '☆' * (5 - review.rating) }}</td>
+            <td class="review-copy">
+              {{ review.review_text or 'Rating only — no written comment.' }}
+              {% for report in reports_by_review_id.get(review.id, []) %}
+              <div style="margin-top:10px;padding:9px;background:#fff7ed;border-radius:7px">
+                <strong>Open report</strong><br>{{ report.reason }}
+              </div>
+              {% endfor %}
+            </td>
+            <td class="review-date">{{ review.created_at.strftime('%d %b %Y') }}</td>
+            <td><span class="review-status-badge{% if review.status != 'published' %} hidden{% endif %}">{{ review.status|title }}</span></td>
+            <td>
+              {% if review.status == 'published' %}
+              <form method="post" action="{{ url_for('admin_set_review_status', review_id=review.id, status=status_filter, page=page) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="status" value="hidden">
+                <button class="review-moderate" type="submit">Hide</button>
+              </form>
+              {% else %}
+              <form method="post" action="{{ url_for('admin_set_review_status', review_id=review.id, status=status_filter, page=page) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="status" value="published">
+                <button class="review-moderate restore" type="submit">Restore</button>
+              </form>
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <div class="review-empty">No reviews match this filter.</div>
+    {% endif %}
+    {% if total_pages > 1 %}
+    <nav class="review-pagination" aria-label="Review pages">
+      {% if page > 1 %}<a href="{{ url_for('admin_reviews', status=status_filter, page=page-1) }}">← Previous</a>{% else %}<span></span>{% endif %}
+      <span>Page {{ page }} of {{ total_pages }}</span>
+      {% if page < total_pages %}<a href="{{ url_for('admin_reviews', status=status_filter, page=page+1) }}">Next →</a>{% else %}<span></span>{% endif %}
+    </nav>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

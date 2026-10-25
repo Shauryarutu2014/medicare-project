@@ -73,7 +73,7 @@
 <!-- Appointment stats -->
 <div class="appt-stat">
   <div class="appt-stat-item"><div class="appt-stat-num">{{ doctor.appointments|length }}</div><div class="appt-stat-label">Total Appointments</div></div>
-  <div class="appt-stat-item"><div class="appt-stat-num">{{ doctor.total_patients }}</div><div class="appt-stat-label">Unique Patients</div></div>
+  <div class="appt-stat-item"><div class="appt-stat-num">{{ doctor.total_patients }}</div><div class="appt-stat-label">Completed Consultations</div></div>
   <div class="appt-stat-item"><div class="appt-stat-num">{{ doctor.appointments|selectattr('status','equalto','Accepted')|list|length }}</div><div class="appt-stat-label">Accepted</div></div>
   <div class="appt-stat-item"><div class="appt-stat-num">{{ doctor.appointments|selectattr('status','equalto','Completed')|list|length }}</div><div class="appt-stat-label">Completed</div></div>
 </div>
@@ -89,6 +89,7 @@
       <div class="info-item"><label>State / UT</label><span>{{ doctor.state_or_ut or 'Not recorded — legacy record' }}</span></div>
       <div class="info-item"><label>State Registration Council / Authority</label><span>{{ doctor.state_registration_council or 'Not recorded — legacy record' }}</span></div>
       <div class="info-item"><label>Professional Registration Number / Council Registration Number</label><span>{{ doctor.professional_registration_number or doctor.registration_number or '—' }}</span></div>
+      <div class="info-item"><label>Registration Verification Status</label><span>{{ doctor.regulatory_verification_status }}</span></div>
       <div class="info-item"><label>Qualification</label><span>{{ doctor.qualification }}</span></div>
       <div class="info-item"><label>Specialization</label><span>{{ doctor.specialization }}</span></div>
       <div class="info-item"><label>Experience</label><span>{{ doctor.experience_years }} years</span></div>
@@ -105,6 +106,34 @@
       <div class="info-item"><label>Address</label><span>{{ doctor.address }}</span></div>
       <div class="info-item"><label>Registered On</label><span>{{ doctor.created_at.strftime('%d %b %Y, %I:%M %p') if doctor.created_at else '—' }}</span></div>
     </div>
+  </div>
+</div>
+
+<!-- Professional registration review is independent from account approval -->
+<div class="card" style="margin-bottom:20px">
+  <div class="card-header"><div class="card-title">Professional Registration Verification</div></div>
+  <div class="card-content">
+    <p>Current status: <strong>{{ doctor.regulatory_verification_status or 'Pending Verification' }}</strong>. Account approval does not automatically verify a professional registration.</p>
+    <form method="post" action="{{ url_for('admin_update_doctor_regulatory_status', doctor_id=doctor.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label for="regulatory-status">Decision</label>
+      <select id="regulatory-status" name="status" required>
+        {% for option in ['Pending Verification','Verified','Rejected'] %}
+        <option value="{{ option }}" {% if doctor.regulatory_verification_status == option %}selected{% endif %}>{{ option }}</option>
+        {% endfor %}
+      </select>
+      <label for="regulatory-note">Review note</label>
+      <textarea id="regulatory-note" name="note" maxlength="500" required placeholder="Record what was reviewed or why more information is needed."></textarea>
+      <button class="btn-approve-lg" type="submit">Save registration decision</button>
+    </form>
+    {% if regulatory_audits %}
+    <h3>Decision history</h3>
+    <ul>
+      {% for audit in regulatory_audits %}
+      <li>{{ audit.previous_status }} → {{ audit.new_status }} · {{ audit.created_at|local_datetime }} — {{ audit.note }}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
   </div>
 </div>
 

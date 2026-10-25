@@ -64,6 +64,19 @@
 .btn-xs-green { background: #16a34a; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; font-size: .8rem; font-weight: 600; cursor: pointer; }
 .btn-xs-blue { background: #0284c7; color: #fff; border: none; border-radius: 6px; padding: 4px 12px; font-size: .8rem; font-weight: 600; cursor: pointer; text-decoration: none; display: inline-block; }
 .empty-msg { padding: 28px; text-align: center; color: #94a3b8; font-size: .95rem; }
+.feedback-overview { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 12px; padding: 18px 24px; }
+.feedback-overview-card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 13px; }
+.feedback-overview-card strong { display: block; color: #1e293b; font-size: 1.15rem; margin-top: 4px; }
+.feedback-overview-card span { color: #64748b; font-size: .76rem; font-weight: 700; text-transform: uppercase; }
+.feedback-review { padding: 14px 24px; border-top: 1px solid #f1f5f9; }
+.feedback-review-rating { color: #b45309; font-weight: 800; }
+.feedback-review-date { color: #64748b; font-size: .82rem; margin-left: 8px; }
+.feedback-review p { margin: 7px 0 0; color: #475569; white-space: pre-wrap; }
+.duty-panel { background:#fff; border:1px solid #c7d2fe; border-left:5px solid #4f46e5; border-radius:14px; padding:18px 22px; margin:0 0 24px; box-shadow:0 2px 12px rgba(0,0,0,.04); }
+.duty-panel h2 { margin:0 0 7px; font-size:1.05rem; color:#1e293b; }
+.duty-panel p { margin:5px 0; color:#475569; }
+.duty-panel-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:12px; }
+.duty-stop { border:0; border-radius:8px; padding:9px 14px; background:#991b1b; color:#fff; font-weight:700; cursor:pointer; }
 
 /* Profile card */
 .profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 20px 24px; }
@@ -98,8 +111,8 @@
         <div class="doc-avatar-placeholder">👨‍⚕️</div>
       {% endif %}
       <div class="doc-header-info">
-        <h1>Dr. {{ doctor.full_name }}</h1>
-        <p>{{ doctor.specialization }} · {{ doctor.hospital_name }}, {{ doctor.city }}</p>
+        <h1>{{ 'Dr. ' if not doctor.profession else '' }}{{ doctor.full_name }}</h1>
+        <p>{{ doctor.profession or 'Doctor' }} · {{ doctor.specialization }} · {{ doctor.hospital_name }}, {{ doctor.city }}</p>
       </div>
       <div class="doc-header-actions">
         <a href="{{ url_for('doctor_notifications') }}" class="btn-outline-white" style="position:relative;">
@@ -114,6 +127,27 @@
         <a href="{{ url_for('doctor_logout') }}" class="btn-outline-white">Logout</a>
       </div>
     </div>
+
+    <section class="duty-panel" id="emergency-duty-panel"
+      data-eligible="{{ 'true' if emergency_duty_eligible else 'false' }}"
+      data-opted-in="{{ 'true' if doctor.emergency_duty_opt_in else 'false' }}">
+      <h2>Emergency duty and live location</h2>
+      <p id="emergency-duty-status" role="status" aria-live="polite">{{ emergency_duty_status }}</p>
+      <p id="emergency-duty-last-update">
+        {% if emergency_location_updated_at %}Latest location update: {{ emergency_location_updated_at }}{% else %}No recent location update{% endif %}
+      </p>
+      <p>Location is requested only during your opted-in saved working days and hours (India Standard Time). Updates depend on this page remaining active; a suspended browser or device may stop them.</p>
+      <p>If browser location is unavailable or too imprecise, you may enter clinic coordinates in your profile as an unverified clinic reference. They never replace a fresh, accurate live position or qualify you for dispatch.</p>
+      <div class="duty-panel-actions">
+        <a href="{{ url_for('doctor_edit_profile') }}">Manage consent, work hours, and clinic location</a>
+        {% if doctor.emergency_duty_opt_in %}
+        <form id="emergency-duty-stop-form" method="post" action="{{ url_for('doctor_stop_emergency_duty') }}">
+          <input type="hidden" name="csrf_token" value="{{ emergency_duty_csrf_token }}">
+          <button class="duty-stop" type="submit">Go off duty now</button>
+        </form>
+        {% endif %}
+      </div>
+    </section>
 
     <!-- Stats -->
     <div class="doc-stats">
@@ -131,7 +165,91 @@
       </div>
       <div class="doc-stat-card">
         <div class="doc-stat-num">{{ total_patients }}</div>
-        <div class="doc-stat-label">Total Patients</div>
+        <div class="doc-stat-label">Completed Consultations</div>
+      </div>
+    </div>
+
+    <div class="doc-section">
+      <div class="doc-section-header">
+        <span>⭐</span>
+        <h2>Patient Feedback</h2>
+      </div>
+      <div class="feedback-overview">
+        <div class="feedback-overview-card">
+          <span>Average Rating</span>
+          <strong>{% if doctor_metrics.total_reviews %}★ {{ "%.1f"|format(doctor_metrics.average_rating) }} / 5{% else %}No ratings yet{% endif %}</strong>
+        </div>
+        <div class="feedback-overview-card"><span>Total Reviews</span><strong>{{ doctor_metrics.total_reviews }}</strong></div>
+        <div class="feedback-overview-card"><span>Completed Consultations</span><strong>{{ doctor_metrics.patients_served }}</strong><small>One count per completed appointment; repeat visits count separately.</small></div>
+      </div>
+      {% if recent_reviews %}
+        {% for review in recent_reviews %}
+        <article class="feedback-review">
+          <span class="feedback-review-rating" aria-label="{{ review.rating }} out of 5 stars">{{ '★' * review.rating }}{{ '☆' * (5 - review.rating) }}</span>
+          <span class="feedback-review-date">{{ review.created_at.strftime('%d %b %Y') }}</span>
+          {% if review.review_text %}<p>{{ review.review_text }}</p>{% endif %}
+        </article>
+        {% endfor %}
+      {% else %}
+        <div class="empty-msg">No published patient reviews yet.</div>
+      {% endif %}
+    </div>
+
+    <div class="doc-section">
+      <div class="doc-section-header">
+        <span>🗂️</span>
+        <h2>Patients Served History</h2>
+      </div>
+      <div class="doc-section-body" style="padding:18px 24px">
+        <p style="color:#64748b;margin:0 0 14px">Only appointments explicitly marked Completed are included in the total. Legacy completed records without a recorded completion time are retained and flagged for verification.</p>
+        <form method="get" style="display:flex;gap:10px;align-items:end;flex-wrap:wrap;margin-bottom:16px">
+          <label>Range
+            <select name="history_period" id="history-period">
+              <option value="all" {% if history_period == 'all' %}selected{% endif %}>All time</option>
+              <option value="month" {% if history_period == 'month' %}selected{% endif %}>This month</option>
+              <option value="custom" {% if history_period == 'custom' %}selected{% endif %}>Custom dates</option>
+            </select>
+          </label>
+          <label>From <input type="date" name="date_from" value="{{ history_date_from.isoformat() if history_date_from else '' }}"></label>
+          <label>To <input type="date" name="date_to" value="{{ history_date_to.isoformat() if history_date_to else '' }}"></label>
+          <button class="btn-xs" type="submit">Filter</button>
+        </form>
+        {% if history_pagination.items %}
+        <div style="overflow-x:auto">
+          <table class="appt-table">
+            <thead><tr><th>Patient</th><th>Appointment date</th><th>Scheduled time</th><th>Actual completion</th><th>Reference</th><th>Status</th><th>Record</th></tr></thead>
+            <tbody>
+            {% for appt in history_pagination.items %}
+              <tr>
+                <td>{{ appt.patient_name or 'Patient record' }}</td>
+                <td>{{ appt.appointment_date.strftime('%d %b %Y') }}</td>
+                <td>{{ appt.appointment_time }}</td>
+                <td>
+                  {% if appt.completed_at %}{{ appt.completed_at|local_datetime }}
+                  {% else %}<strong style="color:#92400e">Needs verification — no completion time recorded</strong>{% endif %}
+                </td>
+                <td>#{{ appt.id }}</td>
+                <td><span class="badge badge-completed">{{ appt.status }}</span></td>
+                <td><a href="{{ url_for('doctor_patient_detail', patient_id=appt.patient_id) }}">View patient record</a></td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="empty-msg">No completed appointments match this date range.</div>
+        {% endif %}
+        {% if history_pagination.pages > 1 %}
+        <nav style="display:flex;justify-content:space-between;padding-top:14px">
+          {% if history_pagination.has_prev %}
+          <a href="{{ url_for('doctor_dashboard', history_period=history_period, date_from=history_date_from.isoformat() if history_date_from else '', date_to=history_date_to.isoformat() if history_date_to else '', history_page=history_pagination.prev_num) }}">← Previous</a>
+          {% else %}<span></span>{% endif %}
+          <span>Page {{ history_pagination.page }} of {{ history_pagination.pages }}</span>
+          {% if history_pagination.has_next %}
+          <a href="{{ url_for('doctor_dashboard', history_period=history_period, date_from=history_date_from.isoformat() if history_date_from else '', date_to=history_date_to.isoformat() if history_date_to else '', history_page=history_pagination.next_num) }}">Next →</a>
+          {% else %}<span></span>{% endif %}
+        </nav>
+        {% endif %}
       </div>
     </div>
 
@@ -322,6 +440,7 @@
         <div class="profile-item"><label>State / UT</label><span>{{ doctor.state_or_ut or 'Not recorded — legacy account' }}</span></div>
         <div class="profile-item"><label>State Registration Council / Authority</label><span>{{ doctor.state_registration_council or 'Not recorded — legacy account' }}</span></div>
         <div class="profile-item"><label>Professional Registration Number / Council Registration Number</label><span>{{ doctor.professional_registration_number or doctor.registration_number }}</span></div>
+        <div class="profile-item"><label>Registration Verification Status</label><span>{{ doctor.regulatory_verification_status }}</span></div>
         <div class="profile-item"><label>Qualification</label><span>{{ doctor.qualification }}</span></div>
         <div class="profile-item"><label>Specialization</label><span>{{ doctor.specialization }}</span></div>
         <div class="profile-item"><label>Experience</label><span>{{ doctor.experience_years }} years</span></div>
@@ -338,4 +457,179 @@
 
   </div>
 </section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(() => {
+  const panel = document.getElementById("emergency-duty-panel");
+  if (!panel || panel.dataset.optedIn !== "true") return;
+  const statusEl = document.getElementById("emergency-duty-status");
+  const updatedEl = document.getElementById("emergency-duty-last-update");
+  const csrf = document.querySelector("#emergency-duty-stop-form input[name=csrf_token]")?.value
+    || {{ emergency_duty_csrf_token|tojson }};
+  let watchId = null;
+  let statusTimer = null;
+  let lastSentAt = 0;
+  let permissionDenied = false;
+  let retryTimer = null;
+  let retryDelay = 3000;
+  let pendingPosition = null;
+  let locationUpdateInFlight = false;
+  let locationRequestController = null;
+  const statusUrl = {{ url_for('doctor_emergency_duty_status')|tojson }};
+  const locationUrl = {{ url_for('doctor_update_emergency_location')|tojson }};
+
+  function scheduleLocationRetry() {
+    if (retryTimer !== null || !pendingPosition || watchId === null) return;
+    retryTimer = window.setTimeout(() => {
+      retryTimer = null;
+      if (watchId !== null && pendingPosition) sendLocation(pendingPosition, true);
+    }, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 30000);
+  }
+
+  async function sendLocation(position, isRetry = false) {
+    if (!position || !position.coords) return;
+    pendingPosition = position;
+    if (locationUpdateInFlight || (retryTimer !== null && !isRetry)) return;
+    if (!isRetry && Date.now() - lastSentAt < 8000) return;
+    const {latitude, longitude, accuracy} = position.coords;
+    if (
+      !Number.isFinite(latitude) || !Number.isFinite(longitude)
+      || latitude < -90 || latitude > 90 || longitude < -180 || longitude > 180
+      || !Number.isFinite(accuracy) || accuracy <= 0 || accuracy > 10000
+    ) {
+      if (Number.isFinite(accuracy) && accuracy > 0) {
+        const accuracyLabel = accuracy >= 1000
+          ? `${(accuracy / 1000).toFixed(1)} km`
+          : `${Math.round(accuracy)} m`;
+        statusEl.textContent = `Browser location estimate accuracy is about ${accuracyLabel}, above the 10 km dispatch limit. This is not a verified GPS fix and will not be sent or used for dispatch. Waiting for a better browser estimate.`;
+      } else {
+        statusEl.textContent = "The browser did not provide valid location accuracy. This position will not be sent or used for dispatch; waiting for a valid browser estimate.";
+      }
+      pendingPosition = null;
+      return;
+    }
+    locationUpdateInFlight = true;
+    locationRequestController = new AbortController();
+    const requestTimeout = window.setTimeout(() => locationRequestController?.abort(), 12000);
+    try {
+      const response = await fetch(locationUrl, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          csrf_token: csrf,
+          latitude,
+          longitude,
+          accuracy_meters: accuracy
+        }),
+        credentials: "same-origin",
+        signal: locationRequestController.signal
+      });
+      const body = await response.json().catch(() => ({}));
+      if (response.status === 409 || body.eligible === false) {
+        pendingPosition = null;
+        stopWatching(body.error || body.reason);
+      } else if (!response.ok) {
+        statusEl.textContent = body.error || "Location update failed.";
+        if (response.status >= 500 || response.status === 429) scheduleLocationRetry();
+        else pendingPosition = null;
+      }
+      else {
+        lastSentAt = Date.now();
+        pendingPosition = null;
+        retryDelay = 3000;
+        statusEl.textContent = "On duty · location updates are current";
+        updatedEl.textContent = `Latest location update: ${body.updated_at}`;
+      }
+    } catch (_) {
+      statusEl.textContent = "Location update unavailable; dispatch will not treat an old position as live.";
+      scheduleLocationRetry();
+    } finally {
+      window.clearTimeout(requestTimeout);
+      locationRequestController = null;
+      locationUpdateInFlight = false;
+    }
+  }
+
+  function stopWatching(reason) {
+    if (watchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+    if (retryTimer !== null) window.clearTimeout(retryTimer);
+    retryTimer = null;
+    pendingPosition = null;
+    if (locationRequestController) locationRequestController.abort();
+    if (reason) statusEl.textContent = reason;
+  }
+
+  function startWatching() {
+    if (watchId !== null || permissionDenied) return;
+    if (!navigator.geolocation) {
+      statusEl.textContent = "This browser does not provide location access. You are not eligible for live-location dispatch. Your saved clinic location is only a reference and cannot replace a fresh, accurate browser estimate.";
+      return;
+    }
+    statusEl.textContent = "Requesting location permission for scheduled emergency duty…";
+    watchId = navigator.geolocation.watchPosition(
+      sendLocation,
+      error => {
+        if (error.code === 1) {
+          permissionDenied = true;
+          stopWatching("Location permission was denied. You are excluded from live-location dispatch. Allow location access in Chrome and reload this page to try again.");
+        } else if (error.code === 3) {
+          statusEl.textContent = "The browser location request timed out. Keep this page open and check Windows location services and Chrome permission; no old or unverified position is used for dispatch.";
+        } else {
+          statusEl.textContent = "The browser could not determine a location. Check Windows location services, Chrome permission, and network availability. The browser may estimate location without GPS hardware; imprecise estimates are not used for dispatch.";
+        }
+      },
+      {enableHighAccuracy: true, maximumAge: 10000, timeout: 15000}
+    );
+  }
+
+  async function refreshDuty() {
+    try {
+      const response = await fetch(statusUrl, {credentials: "same-origin"});
+      if (!response.ok) return;
+      const duty = await response.json();
+      if (!duty.eligible) {
+        panel.dataset.eligible = "false";
+        stopWatching(duty.reason || "Outside scheduled duty hours.");
+      } else {
+        panel.dataset.eligible = "true";
+        if (duty.location_fresh && duty.location_updated_at) {
+          updatedEl.textContent = `Latest location update: ${duty.location_updated_at}`;
+        } else {
+          updatedEl.textContent = "No recent location update";
+        }
+        if (!permissionDenied) startWatching();
+      }
+    } catch (_) {}
+  }
+
+  if (panel.dataset.eligible === "true") startWatching();
+  statusTimer = window.setInterval(refreshDuty, 30000);
+  document.getElementById("emergency-duty-stop-form")?.addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const response = await fetch(form.action, {
+      method: "POST",
+      headers: {"Content-Type": "application/x-www-form-urlencoded"},
+      body: new URLSearchParams(new FormData(form)),
+      credentials: "same-origin"
+    });
+    if (response.ok) {
+      stopWatching("You are off duty. Active cases have been handed to emergency coordination.");
+      panel.dataset.optedIn = "false";
+      form.remove();
+      if (statusTimer !== null) window.clearInterval(statusTimer);
+    } else {
+      statusEl.textContent = "Could not change duty status. Please try again.";
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    stopWatching();
+    if (statusTimer !== null) window.clearInterval(statusTimer);
+  });
+})();
+</script>
 {% endblock %}

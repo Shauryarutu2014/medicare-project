@@ -133,13 +133,13 @@
             </select>
           </div>
           <div class="field">
-            <label for="doctor_state_registration_council">State Registration Council / Authority Name <span class="required">*</span></label>
+            <label for="doctor_state_registration_council">State Registration Council / Authority Name <span id="doctor_council_required" class="required">*</span></label>
             <input id="doctor_state_registration_council" name="state_registration_council" maxlength="180" value="{{ form.get('state_registration_council', '') }}" placeholder="For example, Maharashtra Medical Council">
           </div>
           <div class="field full">
             <label for="doctor_professional_registration_number">Professional Registration Number / Council Registration Number <span class="required">*</span></label>
             <input id="doctor_professional_registration_number" name="professional_registration_number" maxlength="150" value="{{ form.get('professional_registration_number', '') }}" autocomplete="off">
-            <small>Enter it exactly as shown on the professional certificate; this may be an MCI number or another applicable registration number.</small>
+            <small>Enter the registration number exactly as shown on your professional registration certificate. For example, if your certificate contains an MCI registration number, enter the MCI number.</small>
           </div>
           <div class="field full">
             <label for="doctor_address">Address <span class="required">*</span></label>
@@ -182,7 +182,17 @@
 {% block scripts %}
 <script>
   const typeSelect = document.getElementById("profile_type");
+  const authoritySelect = document.getElementById("doctor_national_regulatory_authority");
+  const councilInput = document.getElementById("doctor_state_registration_council");
+  const councilRequired = document.getElementById("doctor_council_required");
   const groups = [...document.querySelectorAll(".account-fields")];
+  function updateCouncilRequirement() {
+    if (!authoritySelect || !councilInput) return;
+    const doctorActive = typeSelect.value === "doctor";
+    const rci = authoritySelect.value === "Rehabilitation Council of India (RCI)";
+    councilInput.required = doctorActive && !rci;
+    if (councilRequired) councilRequired.hidden = rci;
+  }
   function updateAccountFields() {
     const selected = typeSelect.value;
     groups.forEach(group => {
@@ -194,8 +204,10 @@
           !["drug_license_type", "license_authority", "gst_number", "license_expiry_date"].includes(input.name);
       });
     });
+    updateCouncilRequirement();
   }
   typeSelect.addEventListener("change", updateAccountFields);
+  authoritySelect?.addEventListener("change", updateCouncilRequirement);
   updateAccountFields();
 </script>
 {% endblock %}

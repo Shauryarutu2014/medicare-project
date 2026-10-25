@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Emergency Request — Doctor Portal{% endblock %}
+
+{% block extra_head %}
+<style>
+.emg-page { min-height: 75vh; padding: 48px 16px; background: #f8fafc; }
+.emg-card { max-width: 720px; margin: auto; background: #fff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 26px; box-shadow: 0 4px 20px rgba(15,23,42,.07); }
+.emg-card h1 { color: #881337; margin-top: 0; }
+.emg-alert { background: #fff1f2; border: 1px solid #fecdd3; border-radius: 10px; padding: 14px; color: #881337; }
+.emg-details { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 22px 0; }
+.emg-details dt { color: #64748b; font-size: .78rem; font-weight: 800; text-transform: uppercase; }
+.emg-details dd { margin: 4px 0 0; color: #1e293b; font-weight: 700; overflow-wrap: anywhere; }
+.emg-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 20px; }
+.emg-btn { border: 0; border-radius: 9px; padding: 12px 16px; background: #be123c; color: white; font-weight: 800; cursor: pointer; text-decoration: none; }
+.emg-btn.secondary { background: #334155; }
+.emg-note { color: #64748b; line-height: 1.5; }
+@media(max-width:600px) { .emg-details { grid-template-columns: 1fr; } .emg-card { padding: 19px; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="emg-page">
+  <article class="emg-card">
+    <a href="{{ url_for('doctor_notifications') }}">← Notifications</a>
+    <h1>Emergency Help Request</h1>
+    <p class="emg-alert">A person requested emergency contact through Medicare. This notification is not a guarantee of a response or home visit. For immediate danger, the patient should call India emergency number 112.</p>
+    <p id="emergency-live-message" class="emg-note" role="status" aria-live="polite">This case status refreshes automatically while this page is open.</p>
+    <dl class="emg-details">
+      <div><dt>Patient name</dt><dd>{{ 'Redacted after 30-day retention' if emergency.patient_data_redacted_at else emergency.patient_name }}</dd></div>
+      <div><dt>Mobile number</dt><dd>{% if emergency.patient_data_redacted_at %}Redacted{% else %}<a href="tel:{{ emergency.patient_mobile }}">{{ emergency.patient_mobile }}</a>{% endif %}</dd></div>
+      <div><dt>Request status</dt><dd id="emergency-live-status">{{ emergency.status|replace('_',' ')|title }}</dd></div>
+      <div><dt>Patient location last updated</dt><dd>{% if emergency.patient_data_redacted_at %}Redacted{% else %}{{ emergency.patient_location_updated_at|local_datetime }}{% endif %}</dd></div>
+    </dl>
+    {% if not emergency.patient_data_redacted_at %}
+    <a class="emg-btn" href="{{ url_for('doctor_emergency_map', request_id=emergency.id) }}">Open live map and road route</a>
+    {% endif %}
+    <p class="emg-note">The patient location is refreshed only while their page is open and location sharing is available. This page does not prove that the patient or doctor is physically present at those coordinates.</p>
+    <h2>Request status history</h2>
+    <ol>
+      {% for event in events %}
+      <li><strong>{{ event.status|replace('_',' ')|title }}</strong> — {{ event.created_at|local_datetime }}{% if event.detail %}<br>{{ event.detail }}{% endif %}</li>
+      {% endfor %}
+    </ol>
+    <div class="emg-actions">
+      {% if emergency.status == 'notified' %}
+      <form method="post" action="{{ url_for('doctor_update_emergency_status', request_id=emergency.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="acknowledge">
+        <button class="emg-btn" type="submit">Acknowledge and contact the patient</button>
+      </form>
+      {% elif emergency.status == 'responded' %}
+      <form method="post" action="{{ url_for('doctor_update_emergency_status', request_id=emergency.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="en_route">
+        <button class="emg-btn" type="submit">Report en route</button>
+      </form>
+      <form method="post" action="{{ url_for('doctor_update_emergency_status', request_id=emergency.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="arrived">
+        <button class="emg-btn secondary" type="submit">Report arrival</button>
+      </form>
+      {% elif emergency.status == 'en_route' %}
+      <form method="post" action="{{ url_for('doctor_update_emergency_status', request_id=emergency.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="arrived">
+        <button class="emg-btn" type="submit">Report arrival</button>
+      </form>
+      {% elif emergency.status == 'arrived' %}
+      <form method="post" action="{{ url_for('doctor_update_emergency_status', request_id=emergency.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="close">
+        <button class="emg-btn secondary" type="submit">Close this request</button>
+      </form>
+      {% endif %}
+      {% if emergency.status in ['notified', 'responded', 'en_route', 'arrived'] %}
+      <form method="post" action="{{ url_for('doctor_update_emergency_status', request_id=emergency.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="action" value="handover">
+        <button class="emg-btn secondary" type="submit">Hand over to emergency coordination</button>
+      </form>
+      {% endif %}
+      {% if not emergency.patient_data_redacted_at %}
+      <a class="emg-btn secondary" href="tel:{{ emergency.patient_mobile }}">Call patient</a>
+      {% endif %}
+    </div>
+  </article>
+</section>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(() => {
+  const statusEl = document.getElementById("emergency-live-status");
+  const messageEl = document.getElementById("emergency-live-message");
+  const trackingUrl = {{ tracking_url|tojson }};
+  let timer = null;
+  let stopped = false;
+  async function refreshStatus() {
+    if (stopped) return;
+    try {
+      const response = await fetch(trackingUrl, {credentials:"same-origin",headers:{Accept:"application/json"}});
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        statusEl.textContent = "No longer assigned / active";
+        messageEl.textContent = data.error || "This case is no longer assigned to you or is no longer active.";
+        document.querySelectorAll(".emg-actions button").forEach(button => { button.disabled = true; });
+        stopped = true;
+        if (timer !== null) window.clearInterval(timer);
+        timer = null;
+        return;
+      }
+      statusEl.textContent = String(data.status || "unknown").replaceAll("_", " ");
+      messageEl.textContent = data.message || "Case status refreshed.";
+    } catch (_) {
+      messageEl.textContent = "Live case status is temporarily unavailable; the last displayed status may be old.";
+    }
+  }
+  refreshStatus();
+  timer = window.setInterval(refreshStatus, 15000);
+  window.addEventListener("pagehide", () => {
+    stopped = true;
+    if (timer !== null) window.clearInterval(timer);
+  });
+})();
+</script>
+{% endblock %}

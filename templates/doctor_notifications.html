@@ -54,6 +54,9 @@
           {% endif %}
           <div class="notif-msg">{{ n.message }}</div>
           <div class="notif-time">{{ n.created_at.strftime('%d %b %Y · %I:%M %p') }}</div>
+          {% if n.notif_type == 'emergency_request' and n.emergency_request_id %}
+          <a class="back-link" href="{{ url_for('doctor_view_emergency', request_id=n.emergency_request_id) }}">Open secure emergency request</a>
+          {% endif %}
         </div>
       </div>
       {% endfor %}

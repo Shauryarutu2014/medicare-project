@@ -1,0 +1,81 @@
+{% extends "admin/base.html" %}
+{% block title %}Emergency Dispatch — AdminPanel{% endblock %}
+{% block page_title %}Emergency Dispatch Oversight{% endblock %}
+{% block content %}
+<style>
+.emergency-admin-note{padding:14px 16px;background:#fff7ed;border:1px solid #fed7aa;border-radius:10px;color:#7c2d12;margin-bottom:18px;line-height:1.5}
+.emergency-admin-section{margin-bottom:22px}
+.emergency-admin-section h2{font-size:1.05rem;margin:0 0 12px;color:#172033}
+.emergency-admin-table{width:100%;border-collapse:collapse;min-width:760px}
+.emergency-admin-table th,.emergency-admin-table td{padding:11px 12px;border-bottom:1px solid #e2e8f0;text-align:left;vertical-align:top}
+.emergency-admin-table th{font-size:.76rem;color:#64748b;text-transform:uppercase;letter-spacing:.04em}
+.emergency-admin-table td{font-size:.88rem;color:#334155}
+.emergency-admin-scroll{overflow:auto}
+.emergency-admin-state{display:inline-block;padding:3px 9px;border-radius:99px;background:#eff6ff;color:#1d4ed8;font-weight:800;font-size:.76rem}
+.emergency-admin-state.escalated,.emergency-admin-state.no_doctor_available{background:#fee2e2;color:#991b1b}
+.emergency-admin-state.arrived{background:#dcfce7;color:#166534}
+.emergency-admin-action{border:0;background:#1d4ed8;color:#fff;border-radius:7px;padding:8px 10px;font-weight:700;cursor:pointer}
+.emergency-admin-empty{padding:18px;color:#64748b;text-align:center}
+</style>
+
+<div class="emergency-admin-note">
+  This page shows dispatch status and duty eligibility for administrator oversight. It does not expose live device coordinates. Only a patient holding the active case token can see their assigned doctor's fresh location. Reported status is not proof of attendance. For life-threatening emergencies in India, patients should call 112.
+</div>
+
+<section class="card emergency-admin-section">
+  <div class="card-content">
+    <h2>Emergency cases</h2>
+    <div class="emergency-admin-scroll">
+      <table class="emergency-admin-table">
+        <thead><tr><th>Case</th><th>Patient contact</th><th>Status</th><th>Assigned doctor</th><th>Last update</th><th>Coordination</th></tr></thead>
+        <tbody>
+        {% for emergency, doctor in case_rows %}
+          <tr>
+            <td>#{{ emergency.id }}<br><small>Created {{ emergency.created_at|local_datetime }}</small></td>
+            <td>{{ emergency.patient_name }}<br><a href="tel:{{ emergency.patient_mobile }}">{{ emergency.patient_mobile }}</a></td>
+            <td><span class="emergency-admin-state {{ emergency.status }}">{{ emergency.status|replace('_',' ')|title }}</span></td>
+            <td>{% if doctor %}{{ doctor.full_name }}<br><small>{{ doctor.hospital_name }}</small>{% else %}No current assignment{% endif %}</td>
+            <td>{{ emergency.updated_at|local_datetime }}</td>
+            <td>
+              {% if emergency.status in ['escalated','no_doctor_available','searching'] %}
+              <form method="post" action="{{ url_for('admin_reassign_emergency', request_id=emergency.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button class="emergency-admin-action" type="submit">Search eligible doctors</button>
+              </form>
+              {% else %}Monitoring{% endif %}
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="6" class="emergency-admin-empty">No current or escalated emergency cases.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="card emergency-admin-section">
+  <div class="card-content">
+    <h2>Doctors who opted into emergency duty</h2>
+    <p style="color:#64748b">Their current device coordinates are not displayed here. Dispatch uses only recent locations from eligible, verified doctors.</p>
+    <div class="emergency-admin-scroll">
+      <table class="emergency-admin-table">
+        <thead><tr><th>Doctor</th><th>Clinic</th><th>Saved availability (IST)</th><th>Eligibility</th><th>Location freshness</th></tr></thead>
+        <tbody>
+        {% for row in duty_rows %}
+          <tr>
+            <td>{{ row.doctor.full_name }}<br><small>{{ row.doctor.regulatory_verification_status }}</small></td>
+            <td>{{ row.doctor.hospital_name }}<br><small>{{ row.doctor.city }}</small></td>
+            <td>{{ row.doctor.available_days or 'Not set' }}<br>{{ row.doctor.available_time or 'Not set' }}</td>
+            <td>{{ 'On duty' if row.eligible else row.reason }}</td>
+            <td>{% if row.location_fresh %}Current · {{ row.location_updated_at }}{% else %}Unavailable or stale{% endif %}</td>
+          </tr>
+        {% else %}
+          <tr><td colspan="5" class="emergency-admin-empty">No doctors have opted into emergency duty.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+{% endblock %}

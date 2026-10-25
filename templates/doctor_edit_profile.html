@@ -70,6 +70,7 @@
       <h1>✏️ Edit Profile</h1>
 
       <form method="POST" enctype="multipart/form-data" class="form-grid" id="editProfileForm">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
 
         <div class="section-label">Personal Info</div>
         <div class="form-group">
@@ -118,6 +119,54 @@
             {% endfor %}
           </div>
         </div>
+
+        <div class="section-label">Professional Registration</div>
+        <div class="form-group full-width">
+          <label>National Regulatory Authority / Professional Council</label>
+          <select id="national_regulatory_authority" name="national_regulatory_authority">
+            <option value="">Select authority</option>
+            {% for authority in regulatory_authority_options %}
+            <option value="{{ authority }}" {% if doctor.national_regulatory_authority == authority %}selected{% endif %}>{{ authority }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Registration State / Union Territory</label>
+          <select name="state_or_ut">
+            <option value="">Select State / UT</option>
+            {% for item in state_or_ut_options %}
+            <option value="{{ item }}" {% if doctor.state_or_ut == item %}selected{% endif %}>{{ item }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="form-group">
+          <label id="state_registration_council_label">State Registration Council / Authority</label>
+          <input type="text" name="state_registration_council" maxlength="180" value="{{ doctor.state_registration_council or '' }}" />
+          <small id="state_registration_council_help">Enter the state-level authority shown on your registration certificate.</small>
+        </div>
+        <div class="form-group full-width">
+          <label>Professional Registration Number</label>
+          <input type="text" name="professional_registration_number" maxlength="150" value="{{ doctor.professional_registration_number or doctor.registration_number }}" autocomplete="off" />
+          <small>Changing registration details returns this submission to Pending Verification; it does not approve the credential.</small>
+        </div>
+        <div class="form-group full-width">
+          <label>Current registration verification status</label>
+          <input type="text" value="{{ doctor.regulatory_verification_status }}" readonly />
+        </div>
+
+        <div class="section-label">Clinic / Hospital Location</div>
+        <div class="form-group full-width">
+          <small>These are manually entered clinic/workplace coordinates, separate from your device location. Treat them as an unverified clinic reference until your practice validates them; they never replace a fresh, sufficiently accurate browser location for live emergency dispatch.</small>
+        </div>
+        <div class="form-group">
+          <label>Clinic / hospital latitude</label>
+          <input type="number" name="service_latitude" min="-90" max="90" step="any" value="{{ doctor.emergency_latitude if doctor.emergency_latitude is not none else '' }}" />
+        </div>
+        <div class="form-group">
+          <label>Clinic / hospital longitude</label>
+          <input type="number" name="service_longitude" min="-180" max="180" step="any" value="{{ doctor.emergency_longitude if doctor.emergency_longitude is not none else '' }}" />
+        </div>
+        <div class="form-group full-width"><small>Enter decimal coordinates for the clinic or hospital. These are not verified GPS and are used only as a clinic reference for distance and directions; live emergency dispatch still requires a fresh browser-reported position with accuracy within 10,000 metres. Nearby patients see your saved clinic address, not these coordinates.</small></div>
 
         <div class="section-label">Hospital / Clinic</div>
         <div class="form-group full-width">
@@ -178,6 +227,26 @@
           </div>
         </div>
 
+        <div class="section-label">Emergency Duty Consent</div>
+        <div class="form-group full-width" style="padding:15px;border:1px solid #fed7aa;border-radius:12px;background:#fff7ed">
+          <label style="display:flex;align-items:flex-start;gap:10px">
+            <input type="checkbox" name="emergency_duty_opt_in" value="yes"
+              {% if doctor.emergency_duty_opt_in %}checked{% endif %}
+              style="width:auto;margin-top:3px" />
+            <span>I agree to participate in Medicare emergency dispatch during my saved available days and hours (India Standard Time).</span>
+          </label>
+          <small>While this website is open and you are eligible for duty, your device may share your current location with the patient assigned to your active emergency case. Location reporting stops at shift end, when you go off duty, or when you log out. A suspended browser or device may stop updates. Dispatch does not prove attendance or guarantee response. Administrator oversight applies; for life-threatening emergencies, patients should call 112.</small>
+        </div>
+        <div class="form-group full-width">
+          <label style="display:flex;align-items:flex-start;gap:10px">
+            <input type="checkbox" name="emergency_phone_share" value="yes"
+              {% if doctor.emergency_phone_share %}checked{% endif %}
+              style="width:auto;margin-top:3px" />
+            <span>Allow my registered professional mobile number to be shown to the patient assigned to my active emergency case.</span>
+          </label>
+          <small>This is optional and separate from location consent. Your number is not shown when this is unchecked.</small>
+        </div>
+
         <div class="form-group full-width">
           <label>Address</label>
           <textarea name="address">{{ doctor.address }}</textarea>
@@ -210,6 +279,24 @@
 </section>
 
 <script>
+(() => {
+  const authority = document.getElementById("national_regulatory_authority");
+  const label = document.getElementById("state_registration_council_label");
+  const help = document.getElementById("state_registration_council_help");
+  if (!authority || !label || !help) return;
+  function updateCouncilGuidance() {
+    const rci = authority.value === "Rehabilitation Council of India (RCI)";
+    label.textContent = rci
+      ? "State Registration Council / Authority (if applicable)"
+      : "State Registration Council / Authority";
+    help.textContent = rci
+      ? "RCI maintains the professional register; enter a state-level authority only if one also applies."
+      : "Enter the state-level authority shown on your registration certificate.";
+  }
+  authority.addEventListener("change", updateCouncilGuidance);
+  updateCouncilGuidance();
+})();
+
 document.getElementById('editProfileForm').addEventListener('submit', function() {
   const checked = [...document.querySelectorAll('input[name="available_days_multi"]:checked')].map(cb => cb.value);
   document.getElementById('edit_available_days_hidden').value = checked.join(', ');

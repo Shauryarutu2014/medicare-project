@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Edit Review — Medicare{% endblock %}
+
+{% block extra_head %}
+<style>
+.edit-review-page { padding: 55px 20px 80px; min-height: 70vh; background: #f8fafc; }
+.edit-review-card { max-width: 620px; margin: 0 auto; padding: 28px; border-radius: 16px; background: #fff; box-shadow: 0 4px 20px rgba(15,23,42,.07); }
+.edit-review-card h1 { margin-top: 0; color: #172554; }
+.edit-review-card p { color: #64748b; }
+.edit-review-form textarea { width: 100%; box-sizing: border-box; min-height: 130px; padding: 11px; border: 1px solid #cbd5e1; border-radius: 9px; font: inherit; resize: vertical; }
+.rating-control { display: inline-flex; flex-direction: row-reverse; justify-content: flex-end; gap: 3px; }
+.rating-control input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.rating-control label { cursor: pointer; color: #cbd5e1; font-size: 2rem; line-height: 1; }
+.rating-control label:hover,.rating-control label:hover ~ label,.rating-control input:checked ~ label { color: #f59e0b; }
+.rating-control input:focus-visible + label { outline: 2px solid #2563eb; outline-offset: 2px; }
+.edit-review-form label { display: block; margin: 18px 0 8px; font-weight: 700; color: #334155; }
+.edit-review-submit { margin-top: 15px; padding: 10px 17px; border: 0; border-radius: 8px; background: #4f46e5; color: #fff; font-weight: 700; cursor: pointer; }
+.edit-review-back { display: inline-block; margin-left: 12px; color: #4338ca; font-weight: 600; }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="edit-review-page">
+  <div class="edit-review-card">
+    <h1>Edit your review</h1>
+    <p>For {{ review.doctor.full_name }} · {{ review.doctor.profession or 'Healthcare professional' }}</p>
+    <p>Your review appears on the doctor's profile as soon as you submit or save it. Administrators may hide a reported review. Do not include names, diagnoses, or sensitive personal health details.</p>
+    <form class="edit-review-form" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Rating (1–5 stars)</label>
+      <div class="rating-control" role="radiogroup" aria-label="Rating from one to five stars">
+        {% for star in [5,4,3,2,1] %}
+        <input type="radio" id="edit_rating_{{ star }}" name="rating" value="{{ star }}" {% if review.rating == star %}checked{% endif %} required>
+        <label for="edit_rating_{{ star }}" title="{{ star }} star{% if star != 1 %}s{% endif %}" aria-label="{{ star }} star{% if star != 1 %}s{% endif %}">★</label>
+        {% endfor %}
+      </div>
+      <label for="edit_review_text">Write your review <span style="font-weight:400;color:#64748b">(optional)</span></label>
+      <textarea id="edit_review_text" name="review_text" maxlength="2000">{{ review.review_text }}</textarea>
+      {% if review.status == 'hidden' %}<p>This review is hidden from doctor profiles after administrator moderation. Saving changes will not publish it; an administrator must restore it.</p>{% endif %}
+      <button class="edit-review-submit" type="submit">Save Changes</button>
+      <a class="edit-review-back" href="{{ url_for('visited_doctors') }}">Cancel</a>
+    </form>
+  </div>
+</section>
+{% endblock %}

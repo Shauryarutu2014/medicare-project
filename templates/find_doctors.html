@@ -34,12 +34,17 @@
 .card-name { font-size: 1.08rem; font-weight: 800; color: #1e293b; margin-bottom: 2px; }
 .card-spec { font-size: .88rem; color: #4f46e5; font-weight: 600; margin-bottom: 4px; }
 .card-qual { font-size: .82rem; color: #64748b; }
+.card-rating { color: #475569; font-size: .84rem; margin: -6px 0 14px; }
+.card-rating strong { color: #b45309; }
 .card-details { display: flex; flex-direction: column; gap: 5px; font-size: .85rem; color: #475569; margin-bottom: 16px; }
 .card-details span { display: flex; align-items: center; gap: 6px; }
 .card-fee { display: flex; align-items: center; justify-content: space-between; padding-top: 14px; border-top: 1px solid #f1f5f9; margin-top: auto; }
+.card-actions { display: flex; align-items: center; gap: 7px; }
 .fee-amount { font-size: 1rem; font-weight: 700; color: #16a34a; }
 .btn-book { background: linear-gradient(135deg,#4f46e5,#7c3aed); color: #fff; border: none; border-radius: 8px; padding: 8px 18px; font-size: .88rem; font-weight: 700; cursor: pointer; text-decoration: none; }
 .btn-book:hover { opacity: .88; }
+.btn-profile { color: #4338ca; background: #eef2ff; border-radius: 8px; padding: 8px 10px; font-size: .82rem; font-weight: 700; text-decoration: none; white-space: nowrap; }
+@media(max-width:380px) { .card-fee { align-items: flex-start; gap: 10px; flex-direction: column; } }
 
 /* Empty */
 .empty-find { text-align: center; padding: 60px 20px; }
@@ -108,15 +113,24 @@
       <div class="doctor-card">
         <div class="card-top">
           {% if doctor.profile_photo %}
-            <img src="{{ url_for('static', filename=doctor.profile_photo) }}" alt="Dr. {{ doctor.full_name }}" class="card-avatar" />
+            <img src="{{ url_for('static', filename=doctor.profile_photo) }}" alt="{{ doctor.full_name }}" class="card-avatar" />
           {% else %}
             <div class="card-avatar-placeholder">👨‍⚕️</div>
           {% endif %}
           <div>
-            <div class="card-name">Dr. {{ doctor.full_name }}</div>
-            <div class="card-spec">{{ doctor.specialization }}</div>
+            <div class="card-name">{{ 'Dr. ' if not doctor.profession else '' }}{{ doctor.full_name }}</div>
+            <div class="card-spec">{{ doctor.profession or 'Doctor' }} · {{ doctor.specialization }}</div>
             <div class="card-qual">{{ doctor.qualification }}</div>
           </div>
+        </div>
+        {% set metrics = doctor_metrics.get(doctor.id) %}
+        <div class="card-rating">
+          {% if metrics and metrics.total_reviews %}
+            <strong>★ {{ "%.1f"|format(metrics.average_rating) }} / 5</strong> · {{ metrics.total_reviews }} reviews
+          {% else %}
+            No ratings yet
+          {% endif %}
+          · {{ metrics.patients_served if metrics else 0 }} completed consultations
         </div>
         <div class="card-details">
           <span>🏥 {{ doctor.hospital_name }}</span>
@@ -128,7 +142,10 @@
         </div>
         <div class="card-fee">
           <span class="fee-amount">₹{{ doctor.consultation_fee }}</span>
-          <a href="{{ url_for('book_appointment', doctor_id=doctor.id) }}" class="btn-book">Book Appointment</a>
+          <div class="card-actions">
+            <a href="{{ url_for('doctor_detail', doctor_id=doctor.id) }}" class="btn-profile">Profile &amp; reviews</a>
+            <a href="{{ url_for('book_appointment', doctor_id=doctor.id) }}" class="btn-book">Book</a>
+          </div>
         </div>
       </div>
       {% endfor %}

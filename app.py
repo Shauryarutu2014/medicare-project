@@ -1,5 +1,4 @@
 import os
-import re
 import json
 import random
 import csv
@@ -10,14 +9,17 @@ import hashlib
 import smtplib
 import threading
 import mimetypes
+import math
+import re
+from urllib.parse import quote_plus
 from email.message import EmailMessage
 from functools import wraps
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import psycopg2
 from psycopg2.extras import RealDictCursor
 import bcrypt as _bcrypt
 import webauthn
-from datetime import datetime, timezone
 
 
 
@@ -27,12 +29,35 @@ from flask import (
     session, flash, Response, jsonify, send_file, abort
 )
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import CheckConstraint, UniqueConstraint
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from wellness_data import QUIZ_QUESTIONS, WELLNESS_ARTICLES, WELLNESS_CATEGORIES
 from wellness_routes import register_wellness_routes
 
+NATIONAL_REGULATORY_AUTHORITY_OPTIONS = (
+    "National Medical Commission (NMC)",
+    "National Dental Commission (NDC)",
+    "National Commission for Indian System of Medicine (NCISM)",
+    "National Commission for Homoeopathy (NCH)",
+    "Indian Nursing Council (INC)",
+    "Pharmacy Council of India (PCI)",
+    "NCAHP / Applicable State Allied & Healthcare Council",
+    "Rehabilitation Council of India (RCI)",
+)
+
+STATE_OR_UT_OPTIONS = (
+    "Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh",
+    "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka",
+    "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur", "Meghalaya", "Mizoram",
+    "Nagaland", "Odisha", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu",
+    "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal",
+    "Andaman and Nicobar Islands", "Chandigarh",
+    "Dadra and Nagar Haveli and Daman and Diu", "Delhi", "Jammu and Kashmir",
+    "Ladakh", "Lakshadweep", "Puducherry",
+)
 
 try:
     from webauthn import (
@@ -58,14 +83,44 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("SESSION_SECRET", "medicare-dev-secret-key-2024")
 
 # ── PostgreSQL database ────────────────────────────────────────────────────────
-# Use a rotated development database connection stored as MEDICARE_DATABASE_URL.
-# Do not fall back to a database embedded in imported source code.
 DATABASE_URL = os.environ.get("postgresql+psycopg2://medicare:nHF7zb5MZlr03YJvO86omruPu7ENaUzp@dpg-db1p36p42hec73dn41r0-a.virginia-postgres.render.com/medicare_3pm2")
 
 app.config["SQLALCHEMY_DATABASE_URI"] = (
     "postgresql+psycopg2://medicare:nHF7zb5MZlr03YJvO86omruPu7ENaUzp@dpg-db1p36p42hec73dn41r0-a.virginia-postgres.render.com:5432/medicare_3pm2?sslmode=require"
 )
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+APP_TIMEZONE = ZoneInfo(os.environ.get("APP_TIMEZONE", "Asia/Kolkata"))
+EMERGENCY_ESCALATION_MINUTES = max(
+    1, int(os.environ.get("EMERGENCY_ESCALATION_MINUTES", "10"))
+)
+EMERGENCY_SEARCH_RADIUS_KM = max(
+    1.0, float(os.environ.get("EMERGENCY_SEARCH_RADIUS_KM", "25"))
+)
+EMERGENCY_SEARCH_MAX_RADIUS_KM = max(
+    EMERGENCY_SEARCH_RADIUS_KM,
+    float(os.environ.get("EMERGENCY_SEARCH_MAX_RADIUS_KM", "100")),
+)
+EMERGENCY_LOCATION_STALE_SECONDS = max(
+    30, int(os.environ.get("EMERGENCY_LOCATION_STALE_SECONDS", "120"))
+)
+EMERGENCY_MAX_LOCATION_ACCURACY_METERS = 10000
+EMERGENCY_PATIENT_RETENTION_DAYS = 30
+ACTIVE_EMERGENCY_STATUSES = ("notified", "responded", "en_route", "arrived")
+
+
+def utcnow_naive():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def local_datetime(value, fmt="%d %b %Y · %I:%M %p %Z"):
+    if not value:
+        return "Needs verification"
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(APP_TIMEZONE).strftime(fmt)
+
+
+app.jinja_env.filters["local_datetime"] = local_datetime
 app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {
     "pool_pre_ping": True,          # detect stale connections before use
     "pool_recycle": 280,            # recycle connections every ~4 min (Render idles at 5)
@@ -295,6 +350,9 @@ class Doctor(admin_db.Model):
     state_or_ut = admin_db.Column(admin_db.String(100), nullable=True)
     state_registration_council = admin_db.Column(admin_db.String(180), nullable=True)
     professional_registration_number = admin_db.Column(admin_db.String(150), nullable=True)
+    regulatory_verification_status = admin_db.Column(
+        admin_db.String(30), nullable=False, default="Pending Verification"
+    )
     qualification = admin_db.Column(admin_db.String(200), nullable=False)
     specialization = admin_db.Column(admin_db.String(150), nullable=False)
     hospital_name = admin_db.Column(admin_db.String(200), nullable=False)
@@ -321,11 +379,28 @@ class Doctor(admin_db.Model):
     dob = admin_db.Column(admin_db.Date, nullable=True)
     upi_id = admin_db.Column(admin_db.String(100), nullable=True)
     bank_account_holder = admin_db.Column(admin_db.String(150), nullable=True)
+    # Registered clinic/workplace coordinates; never overwritten by device GPS.
+    emergency_available = admin_db.Column(admin_db.Boolean, nullable=False, default=False)
+    emergency_latitude = admin_db.Column(admin_db.Numeric(10, 7), nullable=True)
+    emergency_longitude = admin_db.Column(admin_db.Numeric(10, 7), nullable=True)
+    emergency_duty_opt_in = admin_db.Column(
+        admin_db.Boolean, nullable=False, default=False
+    )
+    emergency_duty_consent_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    emergency_phone_share = admin_db.Column(
+        admin_db.Boolean, nullable=False, default=False
+    )
+    emergency_phone_share_consent_at = admin_db.Column(
+        admin_db.DateTime, nullable=True
+    )
     appointments = admin_db.relationship(
         "Appointment", backref="doctor", lazy=True, foreign_keys="Appointment.doctor_id"
     )
     documents = admin_db.relationship(
         "DoctorDocument", backref="doctor_doc", lazy=True, cascade="all, delete-orphan"
+    )
+    reviews = admin_db.relationship(
+        "DoctorReview", backref="doctor", lazy=True, cascade="all, delete-orphan"
     )
 
     def check_password(self, password):
@@ -333,7 +408,10 @@ class Doctor(admin_db.Model):
 
     @property
     def total_patients(self):
-        return len(set(a.patient_id for a in self.appointments))
+        return admin_db.session.query(admin_db.func.count(Appointment.id)).filter(
+            Appointment.doctor_id == self.id,
+            Appointment.status == "Completed",
+        ).scalar() or 0
 
     @property
     def todays_appointments(self):
@@ -357,16 +435,206 @@ class Doctor(admin_db.Model):
         )
 
 
+class DoctorReview(admin_db.Model):
+    __tablename__ = "doctor_reviews"
+    __table_args__ = (
+        UniqueConstraint("user_id", "doctor_id", name="uq_doctor_reviews_user_doctor"),
+        CheckConstraint("rating >= 1 AND rating <= 5", name="ck_doctor_reviews_rating_range"),
+    )
+
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    # users is maintained by the existing PostgreSQL account flow. Its FK is
+    # added after init_db() has ensured that table exists.
+    user_id = admin_db.Column(admin_db.Integer, nullable=False)
+    doctor_id = admin_db.Column(
+        admin_db.Integer, admin_db.ForeignKey("doctors.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    rating = admin_db.Column(admin_db.Integer, nullable=False)
+    review_text = admin_db.Column(admin_db.Text, nullable=False, default="")
+    status = admin_db.Column(admin_db.String(20), nullable=False, default="pending")
+    created_at = admin_db.Column(admin_db.DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = admin_db.Column(admin_db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class DoctorReviewModerationAudit(admin_db.Model):
+    __tablename__ = "doctor_review_moderation_audits"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    review_id = admin_db.Column(
+        admin_db.Integer,
+        admin_db.ForeignKey("doctor_reviews.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    admin_id = admin_db.Column(admin_db.Integer, nullable=False)
+    previous_status = admin_db.Column(admin_db.String(20), nullable=False)
+    new_status = admin_db.Column(admin_db.String(20), nullable=False)
+    created_at = admin_db.Column(admin_db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+class DoctorReviewReport(admin_db.Model):
+    __tablename__ = "doctor_review_reports"
+    __table_args__ = (
+        UniqueConstraint("review_id", "reporter_user_id", name="uq_review_reporter"),
+    )
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    review_id = admin_db.Column(
+        admin_db.Integer, admin_db.ForeignKey("doctor_reviews.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    reporter_user_id = admin_db.Column(admin_db.Integer, nullable=False)
+    reason = admin_db.Column(admin_db.String(500), nullable=False)
+    status = admin_db.Column(admin_db.String(20), nullable=False, default="open", index=True)
+    created_at = admin_db.Column(admin_db.DateTime, nullable=False, default=datetime.utcnow)
+    resolved_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    review = admin_db.relationship("DoctorReview", backref="reports")
+
+
+class EmergencyRequest(admin_db.Model):
+    __tablename__ = "emergency_requests"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    patient_name = admin_db.Column(admin_db.String(120), nullable=False)
+    patient_mobile = admin_db.Column(admin_db.String(20), nullable=False)
+    patient_latitude = admin_db.Column(admin_db.Numeric(10, 7), nullable=True)
+    patient_longitude = admin_db.Column(admin_db.Numeric(10, 7), nullable=True)
+    patient_location_updated_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    patient_data_redacted_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    public_token_hash = admin_db.Column(admin_db.String(64), nullable=False, unique=True)
+    # Keep the historical ID without a foreign key so deleting a doctor account
+    # cannot erase or block access to the emergency audit trail.
+    current_doctor_id = admin_db.Column(admin_db.Integer, nullable=True, index=True)
+    status = admin_db.Column(admin_db.String(30), nullable=False, default="searching", index=True)
+    created_at = admin_db.Column(admin_db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+    updated_at = admin_db.Column(admin_db.DateTime, nullable=False, default=datetime.utcnow)
+    responded_at = admin_db.Column(admin_db.DateTime, nullable=True)
+    closed_at = admin_db.Column(admin_db.DateTime, nullable=True)
+
+
+class EmergencyNotificationAttempt(admin_db.Model):
+    __tablename__ = "emergency_notification_attempts"
+    __table_args__ = (
+        UniqueConstraint("emergency_request_id", "attempt_number", name="uq_emergency_attempt_number"),
+    )
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    emergency_request_id = admin_db.Column(
+        admin_db.Integer,
+        admin_db.ForeignKey("emergency_requests.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    doctor_id = admin_db.Column(admin_db.Integer, nullable=False, index=True)
+    attempt_number = admin_db.Column(admin_db.Integer, nullable=False)
+    status = admin_db.Column(admin_db.String(20), nullable=False, default="notified")
+    notified_at = admin_db.Column(admin_db.DateTime, nullable=False, default=datetime.utcnow)
+    responded_at = admin_db.Column(admin_db.DateTime, nullable=True)
+
+
+class EmergencyRequestEvent(admin_db.Model):
+    __tablename__ = "emergency_request_events"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    emergency_request_id = admin_db.Column(
+        admin_db.Integer,
+        admin_db.ForeignKey("emergency_requests.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    status = admin_db.Column(admin_db.String(30), nullable=False)
+    detail = admin_db.Column(admin_db.String(180), nullable=True)
+    actor_type = admin_db.Column(admin_db.String(24), nullable=True)
+    actor_id = admin_db.Column(admin_db.Integer, nullable=True)
+    created_at = admin_db.Column(admin_db.DateTime, nullable=False, default=datetime.utcnow)
+
+
+class DoctorLiveLocation(admin_db.Model):
+    """Only the latest device position is retained; no location history is stored."""
+
+    __tablename__ = "doctor_live_locations"
+    doctor_id = admin_db.Column(
+        admin_db.Integer,
+        admin_db.ForeignKey("doctors.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    latitude = admin_db.Column(admin_db.Numeric(10, 7), nullable=False)
+    longitude = admin_db.Column(admin_db.Numeric(10, 7), nullable=False)
+    accuracy_meters = admin_db.Column(admin_db.Numeric(10, 2), nullable=True)
+    updated_at = admin_db.Column(admin_db.DateTime, nullable=False, index=True)
+
+
 def _doctor_registration_exists(authority, state_or_ut, council, registration_number, exclude_id=None):
+    if not authority.strip() or not state_or_ut.strip() or not registration_number.strip():
+        return False
     query = admin_db.session.query(Doctor.id).filter(
         admin_db.func.lower(admin_db.func.btrim(Doctor.national_regulatory_authority)) == authority.strip().lower(),
         admin_db.func.lower(admin_db.func.btrim(Doctor.state_or_ut)) == state_or_ut.strip().lower(),
-        admin_db.func.lower(admin_db.func.btrim(Doctor.state_registration_council)) == council.strip().lower(),
         admin_db.func.lower(admin_db.func.btrim(Doctor.professional_registration_number)) == registration_number.strip().lower(),
     )
+    if council.strip():
+        query = query.filter(
+            admin_db.func.lower(admin_db.func.btrim(Doctor.state_registration_council))
+            == council.strip().lower()
+        )
+    else:
+        query = query.filter(
+            admin_db.func.coalesce(admin_db.func.btrim(Doctor.state_registration_council), "") == ""
+        )
     if exclude_id is not None:
         query = query.filter(Doctor.id != exclude_id)
     return query.first() is not None
+
+
+def _doctor_metrics(doctor_ids):
+    doctor_ids = list(set(doctor_ids))
+    metrics = {
+        doctor_id: {
+            "average_rating": None,
+            "total_reviews": 0,
+            "patients_served": 0,
+        }
+        for doctor_id in doctor_ids
+    }
+    if not doctor_ids:
+        return metrics
+
+    review_rows = admin_db.session.query(
+        DoctorReview.doctor_id,
+        admin_db.func.avg(DoctorReview.rating),
+        admin_db.func.count(DoctorReview.id),
+    ).filter(
+        DoctorReview.doctor_id.in_(doctor_ids),
+        DoctorReview.status == "published",
+    ).group_by(DoctorReview.doctor_id).all()
+    for doctor_id, average, count in review_rows:
+        metrics[doctor_id]["average_rating"] = round(float(average), 1)
+        metrics[doctor_id]["total_reviews"] = count
+
+    patient_rows = admin_db.session.query(
+        Appointment.doctor_id,
+        admin_db.func.count(Appointment.id),
+    ).filter(
+        Appointment.doctor_id.in_(doctor_ids),
+        Appointment.status == "Completed",
+    ).group_by(Appointment.doctor_id).all()
+    for doctor_id, count in patient_rows:
+        metrics[doctor_id]["patients_served"] = count
+    return metrics
+
+
+def _review_csrf_token():
+    token = session.get("_doctor_review_csrf")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_doctor_review_csrf"] = token
+    return token
+
+
+def _valid_review_csrf_token(submitted):
+    expected = session.get("_doctor_review_csrf", "")
+    return bool(expected and submitted) and secrets.compare_digest(expected, submitted)
+
+
+def _user_has_completed_visit(user_id, doctor_id):
+    return admin_db.session.query(Appointment.id).filter_by(
+        patient_id=user_id, doctor_id=doctor_id, status="Completed"
+    ).first() is not None
 
 
 class Appointment(admin_db.Model):
@@ -384,6 +652,7 @@ class Appointment(admin_db.Model):
     notes = admin_db.Column(admin_db.Text, nullable=True)
     reason_for_visit = admin_db.Column(admin_db.Text, nullable=True)
     created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
+    completed_at = admin_db.Column(admin_db.DateTime, nullable=True, index=True)
     payment_status = admin_db.Column(admin_db.String(20), default="Pending")  # Pending, Completed, Expired, Refund Pending
     accepted_at = admin_db.Column(admin_db.DateTime, nullable=True)
     # Cancellation tracking
@@ -403,6 +672,10 @@ class Notification(admin_db.Model):
     message = admin_db.Column(admin_db.Text, nullable=False)
     is_read = admin_db.Column(admin_db.Boolean, default=False)
     appointment_id = admin_db.Column(admin_db.Integer, nullable=True)
+    emergency_request_id = admin_db.Column(
+        admin_db.Integer, admin_db.ForeignKey("emergency_requests.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     notif_type = admin_db.Column(admin_db.String(50), nullable=True)  # submitted, accepted, rejected, payment_reminder, payment_done, confirmed, cancelled, new_appointment, payment_received
     created_at = admin_db.Column(admin_db.DateTime, default=datetime.utcnow)
 
@@ -484,6 +757,17 @@ class DoctorNote(admin_db.Model):
     doctor = admin_db.relationship(
         "Doctor", backref=admin_db.backref("clinical_notes", lazy=True)
     )
+
+
+class DoctorRegulatoryVerificationAudit(admin_db.Model):
+    __tablename__ = "doctor_regulatory_verification_audits"
+    id = admin_db.Column(admin_db.Integer, primary_key=True)
+    doctor_id = admin_db.Column(admin_db.Integer, nullable=False, index=True)
+    admin_id = admin_db.Column(admin_db.Integer, nullable=False)
+    previous_status = admin_db.Column(admin_db.String(30), nullable=False)
+    new_status = admin_db.Column(admin_db.String(30), nullable=False)
+    note = admin_db.Column(admin_db.String(500), nullable=False)
+    created_at = admin_db.Column(admin_db.DateTime, nullable=False, default=datetime.utcnow)
 
 
 # ── Doctor Prescriptions ─────────────────────────────────────────────────────
@@ -1174,6 +1458,30 @@ def migrate_db():
     conn = get_db()
     cur = conn.cursor()
     migrations = [
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS regulatory_verification_status VARCHAR(30)",
+        """UPDATE doctors SET regulatory_verification_status = 'Pending Verification'
+           WHERE regulatory_verification_status IS NULL""",
+        "ALTER TABLE doctors ALTER COLUMN regulatory_verification_status SET DEFAULT 'Pending Verification'",
+        "ALTER TABLE doctors ALTER COLUMN regulatory_verification_status SET NOT NULL",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS emergency_available BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS emergency_latitude NUMERIC(10,7)",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS emergency_longitude NUMERIC(10,7)",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS emergency_duty_opt_in BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS emergency_duty_consent_at TIMESTAMP",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS emergency_phone_share BOOLEAN NOT NULL DEFAULT FALSE",
+        "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS emergency_phone_share_consent_at TIMESTAMP",
+        "ALTER TABLE emergency_requests ADD COLUMN IF NOT EXISTS patient_location_updated_at TIMESTAMP",
+        "ALTER TABLE emergency_requests ADD COLUMN IF NOT EXISTS patient_data_redacted_at TIMESTAMP",
+        "ALTER TABLE emergency_requests ALTER COLUMN patient_latitude DROP NOT NULL",
+        "ALTER TABLE emergency_requests ALTER COLUMN patient_longitude DROP NOT NULL",
+        "ALTER TABLE emergency_request_events ADD COLUMN IF NOT EXISTS actor_type VARCHAR(24)",
+        "ALTER TABLE emergency_request_events ADD COLUMN IF NOT EXISTS actor_id INTEGER",
+        "CREATE INDEX IF NOT EXISTS ix_emergency_requests_status ON emergency_requests (status)",
+        "ALTER TABLE appointments ADD COLUMN IF NOT EXISTS completed_at TIMESTAMP",
+        "CREATE INDEX IF NOT EXISTS ix_appointments_completed_at ON appointments (completed_at)",
+        "ALTER TABLE notifications ADD COLUMN IF NOT EXISTS emergency_request_id INTEGER REFERENCES emergency_requests(id) ON DELETE SET NULL",
+        "CREATE INDEX IF NOT EXISTS ix_emergency_requests_status ON emergency_requests (status)",
+        "UPDATE doctor_reviews SET status = 'published' WHERE status = 'pending'",
         "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS dob DATE",
         "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS upi_id VARCHAR(100)",
         "ALTER TABLE doctors ADD COLUMN IF NOT EXISTS bank_account_holder VARCHAR(150)",
@@ -1367,6 +1675,19 @@ def init_db():
                 searched_at TIMESTAMP DEFAULT NOW()
             )
         """)
+    cur.execute("""
+        DO $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM pg_constraint
+                WHERE conname = 'fk_doctor_reviews_user_id_users'
+            ) THEN
+                ALTER TABLE doctor_reviews
+                ADD CONSTRAINT fk_doctor_reviews_user_id_users
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE;
+            END IF;
+        END $$;
+    """)
     conn.commit()
     cur.close()
     conn.close()
@@ -1738,6 +2059,406 @@ YOGA_POSES = [
 @app.route("/")
 def index():
     return render_template("index.html")
+
+
+def _emergency_public_request():
+    if not request.is_json:
+        abort(415)
+    data = request.get_json(silent=True) or {}
+    token = str(data.get("token", "")).strip()
+    if len(token) < 32:
+        return None
+    digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return admin_db.session.query(EmergencyRequest).filter_by(
+        public_token_hash=digest
+    ).first()
+
+
+def _emergency_patient_tracking(emergency):
+    patient_location = None
+    patient_updated = emergency.patient_location_updated_at
+    if (
+        not emergency.patient_data_redacted_at
+        and emergency.patient_latitude is not None
+        and emergency.patient_longitude is not None
+    ):
+        patient_location = {
+            "latitude": float(emergency.patient_latitude),
+            "longitude": float(emergency.patient_longitude),
+            "updated_at": local_datetime(patient_updated),
+        }
+    patient_location_stale = True
+    if patient_updated:
+        updated = patient_updated
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        patient_location_stale = (
+            0 <= (datetime.now(timezone.utc) - updated).total_seconds()
+            <= EMERGENCY_LOCATION_STALE_SECONDS
+        )
+    payload = {
+        "doctor": None,
+        "doctor_location": None,
+        "patient_location": patient_location,
+        "patient_location_stale": patient_location_stale,
+        "patient_data_redacted": bool(emergency.patient_data_redacted_at),
+        "location_stale": True,
+    }
+    if emergency.status not in ACTIVE_EMERGENCY_STATUSES or not emergency.current_doctor_id:
+        return payload
+
+    doctor = admin_db.session.get(Doctor, emergency.current_doctor_id)
+    if not doctor:
+        return payload
+    location = admin_db.session.get(DoctorLiveLocation, doctor.id)
+    on_duty, _reason = _doctor_is_on_emergency_duty(doctor)
+    if not on_duty:
+        return payload
+
+    payload["doctor"] = _emergency_doctor_public_details(doctor, None)
+    if _doctor_location_is_fresh(location):
+        payload["doctor_location"] = {
+            "latitude": float(location.latitude),
+            "longitude": float(location.longitude),
+            "accuracy_meters": (
+                float(location.accuracy_meters)
+                if location.accuracy_meters is not None else None
+            ),
+            "updated_at": local_datetime(location.updated_at),
+        }
+        payload["location_stale"] = False
+    return payload
+
+
+def _emergency_status_message(status, emergency=None):
+    if status == "notified":
+        return (
+            "A verified doctor has been assigned and notified. This does not mean they have "
+            "acknowledged the request or are travelling."
+        )
+    if status == "responded":
+        return "The doctor acknowledged the request. This does not confirm travel or arrival."
+    if status == "en_route":
+        return "The doctor reported that they are en route. Medicare cannot verify physical travel."
+    if status == "arrived":
+        return "The doctor reported arrival. Medicare cannot independently verify physical attendance."
+    if status == "escalated":
+        if emergency and emergency.patient_data_redacted_at:
+            return (
+                "Patient contact details and coordinates were redacted after 30 days. "
+                "The request remains in the de-identified audit trail. For a life-threatening "
+                "emergency in India, call 112."
+            )
+        return (
+            "This request was handed to emergency coordination because the assigned doctor "
+            "is no longer on duty. For a life-threatening emergency in India, call 112."
+        )
+    if status == "no_doctor_available":
+        if emergency and emergency.patient_data_redacted_at:
+            return (
+                "No doctor is assigned. Patient coordinates were redacted after 30 days, "
+                "so this request cannot be reassigned using location. For a life-threatening "
+                "emergency in India, call 112."
+            )
+        return (
+            "No verified, opted-in doctor with a recent on-duty location was found within "
+            f"{EMERGENCY_SEARCH_MAX_RADIUS_KM:g} km. For a life-threatening emergency in India, call 112."
+        )
+    if status == "closed":
+        return "This request is closed. For a life-threatening emergency in India, call 112."
+    if status == "cancelled":
+        return "This emergency request was cancelled. For a life-threatening emergency in India, call 112."
+    return "Searching for verified, opted-in doctors currently on duty with recent locations."
+
+
+def _doctor_is_on_emergency_duty(doctor, now=None):
+    """Check explicit consent, credential verification, weekday and saved work hours."""
+    if not doctor or not doctor.emergency_duty_opt_in:
+        return False, "Emergency duty is not enabled."
+    if doctor.status != "approved" or doctor.regulatory_verification_status != "Verified":
+        return False, "Doctor verification is not complete."
+
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    local_now = now.astimezone(APP_TIMEZONE)
+    days = {
+        _normalize_day(day.strip()).casefold()
+        for day in (doctor.available_days or "").split(",")
+        if day.strip()
+    }
+    if local_now.strftime("%A").casefold() not in days:
+        return False, "Outside the saved working days."
+
+    time_range = re.split(r"\s*-\s*", (doctor.available_time or "").strip(), maxsplit=1)
+    if len(time_range) != 2:
+        return False, "Working hours are not configured."
+    start_time, end_time = _parse_hhmm(time_range[0]), _parse_hhmm(time_range[1])
+    if not start_time or not end_time or start_time >= end_time:
+        return False, "Saved working hours are invalid."
+    if not (start_time <= local_now.time().replace(tzinfo=None) < end_time):
+        return False, "Outside the saved working hours."
+    return True, "On duty"
+
+
+def _doctor_schedule_is_configured(doctor):
+    days = {
+        _normalize_day(day.strip()).casefold()
+        for day in (doctor.available_days or "").split(",")
+        if day.strip()
+    }
+    time_range = re.split(r"\s*-\s*", (doctor.available_time or "").strip(), maxsplit=1)
+    if not days or len(time_range) != 2:
+        return False
+    start_time, end_time = _parse_hhmm(time_range[0]), _parse_hhmm(time_range[1])
+    return bool(start_time and end_time and start_time < end_time)
+
+
+def _doctor_location_is_fresh(location, now=None):
+    if not location or not location.updated_at:
+        return False
+    try:
+        latitude = float(location.latitude)
+        longitude = float(location.longitude)
+        accuracy = float(location.accuracy_meters)
+    except (TypeError, ValueError):
+        return False
+    if (
+        not math.isfinite(latitude)
+        or not math.isfinite(longitude)
+        or not (-90 <= latitude <= 90 and -180 <= longitude <= 180)
+        or not math.isfinite(accuracy)
+        or accuracy <= 0
+        or accuracy > EMERGENCY_MAX_LOCATION_ACCURACY_METERS
+    ):
+        return False
+    now = now or datetime.now(timezone.utc)
+    updated = location.updated_at
+    if updated.tzinfo is None:
+        updated = updated.replace(tzinfo=timezone.utc)
+    age_seconds = (now - updated).total_seconds()
+    return 0 <= age_seconds <= EMERGENCY_LOCATION_STALE_SECONDS
+
+
+@app.route("/emergency/request", methods=["POST"])
+def create_emergency_request():
+    if not request.is_json:
+        abort(415)
+    data = request.get_json(silent=True) or {}
+    raw_token = data.get("token")
+    if raw_token is None:
+        raw_token = secrets.token_urlsafe(32)
+    elif (
+        not isinstance(raw_token, str)
+        or not re.fullmatch(r"[A-Za-z0-9_-]{43}", raw_token)
+    ):
+        return jsonify(error="A secure emergency request key is required."), 400
+    token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    existing = admin_db.session.query(EmergencyRequest).filter_by(
+        public_token_hash=token_hash
+    ).first()
+    if existing:
+        tracking = _emergency_patient_tracking(existing)
+        return jsonify(
+            token=raw_token,
+            status=existing.status,
+            message=_emergency_status_message(existing.status, existing),
+            doctor=tracking["doctor"],
+            doctor_location=tracking["doctor_location"],
+            patient_location=tracking["patient_location"],
+        patient_location_stale=tracking["patient_location_stale"],
+        patient_data_redacted=tracking["patient_data_redacted"],
+            location_stale=tracking["location_stale"],
+            escalation_after_minutes=EMERGENCY_ESCALATION_MINUTES,
+        ), 200
+
+    name_value = data.get("name", "")
+    mobile_value = data.get("mobile", "")
+    name = re.sub(
+        r"[\x00-\x1f\x7f]", "", name_value.strip()
+    ) if isinstance(name_value, str) else ""
+    raw_mobile = mobile_value.strip() if isinstance(mobile_value, str) else ""
+    mobile_digits = re.sub(r"\D", "", raw_mobile)
+    try:
+        latitude = float(data.get("latitude"))
+        longitude = float(data.get("longitude"))
+    except (TypeError, ValueError):
+        return jsonify(error="Share your current location to search for nearby verified doctors."), 400
+    if (
+        not name or len(name) > 120
+        or not 10 <= len(mobile_digits) <= 15
+        or not (-90 <= latitude <= 90 and -180 <= longitude <= 180)
+    ):
+        return jsonify(error="Enter a valid name and mobile number and share your location."), 400
+
+    emergency = EmergencyRequest(
+        patient_name=name,
+        patient_mobile=raw_mobile[:20],
+        patient_latitude=latitude,
+        patient_longitude=longitude,
+        patient_location_updated_at=utcnow_naive(),
+        public_token_hash=token_hash,
+        status="searching",
+        created_at=utcnow_naive(),
+        updated_at=utcnow_naive(),
+    )
+    admin_db.session.add(emergency)
+    try:
+        admin_db.session.flush()
+    except IntegrityError:
+        # The same client request key can arrive concurrently from a retry or
+        # a second tab. The unique token hash keeps this to one emergency case.
+        admin_db.session.rollback()
+        existing = admin_db.session.query(EmergencyRequest).filter_by(
+            public_token_hash=token_hash
+        ).first()
+        if not existing:
+            raise
+        tracking = _emergency_patient_tracking(existing)
+        return jsonify(
+            token=raw_token,
+            status=existing.status,
+            message=_emergency_status_message(existing.status, existing),
+            doctor=tracking["doctor"],
+            doctor_location=tracking["doctor_location"],
+            patient_location=tracking["patient_location"],
+            patient_location_stale=tracking["patient_location_stale"],
+            patient_data_redacted=tracking["patient_data_redacted"],
+            location_stale=tracking["location_stale"],
+            escalation_after_minutes=EMERGENCY_ESCALATION_MINUTES,
+        ), 200
+    _record_emergency_event(emergency, "searching", "Request created.")
+    nearby_doctors, search_radius_km = _find_nearby_doctors(latitude, longitude)
+    _dispatch_emergency_request(emergency, candidates=nearby_doctors)
+    admin_db.session.commit()
+    assigned_doctor = next(
+        (
+            (doctor, distance_km)
+            for doctor, distance_km in nearby_doctors
+            if doctor.id == emergency.current_doctor_id
+        ),
+        (None, None),
+    )
+    tracking = _emergency_patient_tracking(emergency)
+    return jsonify(
+        token=raw_token,
+        status=emergency.status,
+        message=_emergency_status_message(emergency.status, emergency),
+        search_radius_km=search_radius_km,
+        doctor=(
+            _emergency_doctor_public_details(*assigned_doctor)
+            if assigned_doctor[0] else None
+        ),
+        doctor_location=tracking["doctor_location"],
+        patient_location=tracking["patient_location"],
+        patient_location_stale=tracking["patient_location_stale"],
+        patient_data_redacted=tracking["patient_data_redacted"],
+        location_stale=tracking["location_stale"],
+        escalation_after_minutes=EMERGENCY_ESCALATION_MINUTES,
+    ), 201
+
+
+@app.route("/emergency/status", methods=["POST"])
+def emergency_request_status():
+    emergency = _emergency_public_request()
+    if not emergency:
+        return jsonify(error="Emergency request not found."), 404
+    tracking = _emergency_patient_tracking(emergency)
+    return jsonify(
+        status=emergency.status,
+        message=_emergency_status_message(emergency.status, emergency),
+        updated_at=local_datetime(emergency.updated_at),
+        doctor=tracking["doctor"],
+        doctor_location=tracking["doctor_location"],
+        patient_location=tracking["patient_location"],
+        patient_location_stale=tracking["patient_location_stale"],
+        patient_data_redacted=tracking["patient_data_redacted"],
+        location_stale=tracking["location_stale"],
+    )
+
+
+@app.route("/emergency/location", methods=["POST"])
+def update_emergency_location():
+    emergency = _emergency_public_request()
+    if not emergency:
+        return jsonify(error="Emergency request not found."), 404
+    if emergency.status not in ACTIVE_EMERGENCY_STATUSES:
+        return jsonify(error="This emergency request is no longer active."), 409
+    if emergency.patient_data_redacted_at:
+        return jsonify(error="Patient location sharing has ended under the 30-day retention policy."), 410
+    data = request.get_json(silent=True) or {}
+    try:
+        latitude = float(data.get("latitude"))
+        longitude = float(data.get("longitude"))
+    except (TypeError, ValueError):
+        return jsonify(error="Valid coordinates are required."), 400
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        return jsonify(error="Coordinates are out of range."), 400
+    emergency.patient_latitude = latitude
+    emergency.patient_longitude = longitude
+    emergency.patient_location_updated_at = utcnow_naive()
+    emergency.updated_at = utcnow_naive()
+    admin_db.session.commit()
+    return jsonify(ok=True)
+
+
+@app.route("/emergency/cancel", methods=["POST"])
+def cancel_emergency_request():
+    emergency = _emergency_public_request()
+    if not emergency:
+        return jsonify(error="Emergency request not found."), 404
+    emergency = admin_db.session.query(EmergencyRequest).filter_by(
+        id=emergency.id
+    ).with_for_update().first()
+    if not emergency:
+        return jsonify(error="Emergency request not found."), 404
+    if emergency.status == "cancelled":
+        return jsonify(
+            status="cancelled",
+            message=_emergency_status_message("cancelled", emergency),
+        )
+    if emergency.status == "closed":
+        return jsonify(error="This emergency request is already closed."), 409
+    if emergency.status not in (
+        "searching", "notified", "responded", "en_route", "arrived",
+        "escalated", "no_doctor_available",
+    ):
+        return jsonify(error="This emergency request can no longer be cancelled."), 409
+
+    now = utcnow_naive()
+    assigned_doctor_id = emergency.current_doctor_id
+    if assigned_doctor_id:
+        attempt = admin_db.session.query(EmergencyNotificationAttempt).filter_by(
+            emergency_request_id=emergency.id,
+            doctor_id=assigned_doctor_id,
+        ).order_by(EmergencyNotificationAttempt.attempt_number.desc()).first()
+        if attempt and attempt.status in (
+            "notified", "responded", "en_route", "arrived",
+        ):
+            attempt.status = "cancelled"
+        add_notification(
+            "doctor",
+            assigned_doctor_id,
+            f"The patient cancelled emergency case #{emergency.id}.",
+            notif_type="emergency_cancelled",
+        )
+
+    emergency.current_doctor_id = None
+    emergency.status = "cancelled"
+    emergency.closed_at = now
+    emergency.updated_at = now
+    _record_emergency_event(
+        emergency,
+        "cancelled",
+        "Patient cancelled the emergency request.",
+        actor_type="patient",
+    )
+    admin_db.session.commit()
+    return jsonify(
+        status=emergency.status,
+        message=_emergency_status_message(emergency.status, emergency),
+        updated_at=local_datetime(emergency.updated_at),
+    )
 
 
 @app.route("/favicon.ico")
@@ -3771,7 +4492,10 @@ def _render_admin_create_account_form(form):
     return render_template(
         "admin/create_account.html",
         form=form,
+        regulatory_authority_options=NATIONAL_REGULATORY_AUTHORITY_OPTIONS,
+        state_or_ut_options=STATE_OR_UT_OPTIONS,
     )
+
 
 @app.route("/admin/accounts/create", methods=["GET", "POST"])
 @admin_panel_login_required
@@ -3788,10 +4512,10 @@ def admin_create_account():
             or len(password) < 8
         ):
             flash("Please complete all required fields.", "error")
-            return render_template("admin/create_account.html", form=request.form)
+            return _render_admin_create_account_form(request.form)
         if _username_exists_globally(username):
             flash("Username is already taken. Please choose another username.", "error")
-            return render_template("admin/create_account.html", form=request.form)
+            return _render_admin_create_account_form(request.form)
         created = None
         try:
             if account_type == "user":
@@ -3807,15 +4531,48 @@ def admin_create_account():
                 conn.commit(); cur.close(); conn.close()
                 created = account_id
             elif account_type == "doctor":
-                required = ["full_name", "registration_number", "qualification", "specialization",
+                profession = request.form.get("profession", "").strip()
+                national_authority = request.form.get("national_regulatory_authority", "").strip()
+                state_or_ut = request.form.get("state_or_ut", "").strip()
+                state_council = request.form.get("state_registration_council", "").strip()
+                professional_registration_number = request.form.get(
+                    "professional_registration_number", ""
+                )
+                required = ["full_name", "qualification", "specialization",
                             "hospital_name", "phone", "address", "state", "district", "city"]
                 if not all(request.form.get(field, "").strip() for field in required):
                     flash("Complete the doctor professional fields before creating the account.", "error")
-                    return render_template("admin/create_account.html", form=request.form)
+                    return _render_admin_create_account_form(request.form)
+                if (
+                    not profession or len(profession) > 120
+                    or national_authority not in NATIONAL_REGULATORY_AUTHORITY_OPTIONS
+                    or state_or_ut not in STATE_OR_UT_OPTIONS
+                    or (
+                        national_authority != "Rehabilitation Council of India (RCI)"
+                        and not state_council
+                    )
+                    or len(state_council) > 180
+                    or not professional_registration_number.strip()
+                    or len(professional_registration_number) > 150
+                    or "\x00" in professional_registration_number
+                ):
+                    flash("Enter valid professional regulatory details before creating the account.", "error")
+                    return _render_admin_create_account_form(request.form)
+                if _doctor_registration_exists(
+                    national_authority, state_or_ut, state_council,
+                    professional_registration_number
+                ):
+                    flash("That professional registration number is already registered with this council.", "error")
+                    return _render_admin_create_account_form(request.form)
                 created_obj = Doctor(
                     full_name=request.form.get("full_name").strip(),
                     username=username,
-                    registration_number=request.form.get("registration_number").strip(),
+                    registration_number=professional_registration_number,
+                    profession=profession,
+                    national_regulatory_authority=national_authority,
+                    state_or_ut=state_or_ut,
+                    state_registration_council=state_council,
+                    professional_registration_number=professional_registration_number,
                     qualification=request.form.get("qualification").strip(),
                     specialization=request.form.get("specialization").strip(),
                     hospital_name=request.form.get("hospital_name").strip(),
@@ -3831,7 +4588,7 @@ def admin_create_account():
                             "city", "pincode", "contact_number", "drug_license_number"]
                 if not all(request.form.get(field, "").strip() for field in required):
                     flash("Complete the seller business and licence fields before creating the account.", "error")
-                    return render_template("admin/create_account.html", form=request.form)
+                    return _render_admin_create_account_form(request.form)
                 created_obj = PharmacyCompany(
                     company_name=request.form.get("company_name").strip(),
                     username=username, business_type=request.form.get("business_type").strip(),
@@ -3858,14 +4615,16 @@ def admin_create_account():
             return redirect(url_for("admin_create_account"))
         except Exception as exc:
             admin_db.session.rollback()
-            app.logger.warning("Admin account creation failed: %s", exc)
-            if "registration_number" in str(exc).lower() or "doctors_registration_number_key" in str(exc).lower():
-                flash("Medical registration number is already registered.", "error")
+            app.logger.warning("Admin account creation failed (%s).", type(exc).__name__)
+            if "doctors_regulatory_registration_unique" in str(exc).lower():
+                flash("That professional registration number is already registered with this council.", "error")
+            elif "registration_number" in str(exc).lower() or "doctors_registration_number_key" in str(exc).lower():
+                flash("Professional registration number is already registered.", "error")
             elif "username" in str(exc).lower() and "unique" in str(exc).lower():
                 flash("Username is already taken. Please choose another username.", "error")
             else:
                 flash("Account could not be created. Please check the submitted fields and try again.", "error")
-    return render_template("admin/create_account.html", form={})
+    return _render_admin_create_account_form({})
 
 
 @app.route("/admin/accounts/<account_type>/<int:account_id>/email", methods=["POST"])
@@ -4096,6 +4855,81 @@ def admin_dashboard():
         top_keywords=top_keywords,
         category_counts=category_counts,
     )
+
+
+@app.route("/admin/reviews")
+@admin_panel_login_required
+def admin_reviews():
+    status_filter = request.args.get("status", "").strip()
+    try:
+        page = max(1, int(request.args.get("page", "1")))
+    except ValueError:
+        page = 1
+    query = admin_db.session.query(DoctorReview).join(DoctorReview.doctor)
+    if status_filter == "reported":
+        open_report_ids = admin_db.session.query(DoctorReviewReport.review_id).filter_by(
+            status="open"
+        )
+        query = query.filter(DoctorReview.id.in_(open_report_ids))
+    elif status_filter in ("pending", "published", "hidden"):
+        query = query.filter(DoctorReview.status == status_filter)
+    per_page = 50
+    total_reviews = query.order_by(None).count()
+    reviews = query.order_by(DoctorReview.created_at.desc()).offset(
+        (page - 1) * per_page
+    ).limit(per_page).all()
+    reports_by_review_id = {}
+    if reviews:
+        open_reports = admin_db.session.query(DoctorReviewReport).filter(
+            DoctorReviewReport.review_id.in_([review.id for review in reviews]),
+            DoctorReviewReport.status == "open",
+        ).order_by(DoctorReviewReport.created_at.asc()).all()
+        for report in open_reports:
+            reports_by_review_id.setdefault(report.review_id, []).append(report)
+    return render_template(
+        "admin/reviews.html",
+        reviews=reviews,
+        reports_by_review_id=reports_by_review_id,
+        status_filter=status_filter,
+        page=page,
+        total_pages=max(1, (total_reviews + per_page - 1) // per_page),
+        csrf_token=_review_csrf_token(),
+    )
+
+
+@app.route("/admin/reviews/<int:review_id>/status", methods=["POST"])
+@admin_panel_login_required
+def admin_set_review_status(review_id):
+    if not _valid_review_csrf_token(request.form.get("csrf_token", "")):
+        abort(400)
+    new_status = request.form.get("status", "").strip()
+    if new_status not in ("published", "hidden"):
+        abort(400)
+    review = admin_db.session.get(DoctorReview, review_id)
+    if not review:
+        abort(404)
+    previous_status = review.status
+    review.status = new_status
+    review.updated_at = datetime.utcnow()
+    if previous_status != new_status:
+        admin_db.session.add(DoctorReviewModerationAudit(
+            review_id=review.id,
+            admin_id=session["admin_id"],
+            previous_status=previous_status,
+            new_status=new_status,
+        ))
+    for report in admin_db.session.query(DoctorReviewReport).filter_by(
+        review_id=review.id, status="open"
+    ):
+        report.status = "resolved"
+        report.resolved_at = utcnow_naive()
+    admin_db.session.commit()
+    flash("Review visibility updated.", "success")
+    return redirect(url_for(
+        "admin_reviews",
+        status=request.args.get("status", ""),
+        page=request.args.get("page", 1),
+    ))
 
 
 @app.route("/admin/ai-verification")
@@ -4980,6 +5814,9 @@ def _verification_status_payload(owner_type, owner):
         "overall_status": overall,
         "account_status": getattr(owner, "status", "pending"),
         "ai_status": getattr(owner, "ai_verification_status", "pending"),
+        "regulatory_verification_status": getattr(
+            owner, "regulatory_verification_status", None
+        ),
         "records": [
             {
                 "id": record.id,
@@ -5131,16 +5968,412 @@ def _apply_verification_decision(verification, action, note=""):
     return decision
 
 
-def add_notification(recipient_type, recipient_id, message, appointment_id=None, notif_type=None):
+def add_notification(
+    recipient_type, recipient_id, message, appointment_id=None, notif_type=None,
+    emergency_request_id=None,
+):
     """Helper to create a notification."""
     n = Notification(
         recipient_type=recipient_type,
         recipient_id=recipient_id,
         message=message,
         appointment_id=appointment_id,
+        emergency_request_id=emergency_request_id,
         notif_type=notif_type,
     )
     admin_db.session.add(n)
+
+
+def _haversine_km(lat1, lon1, lat2, lon2):
+    earth_radius_km = 6371.0088
+    lat1, lon1, lat2, lon2 = map(math.radians, (lat1, lon1, lat2, lon2))
+    dlat, dlon = lat2 - lat1, lon2 - lon1
+    arc = 2 * math.asin(math.sqrt(
+        math.sin(dlat / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    ))
+    return earth_radius_km * arc
+
+
+def _find_nearby_doctors(latitude, longitude, exclude_ids=None):
+    excluded = set(exclude_ids or ())
+    now = datetime.now(timezone.utc)
+    doctors = admin_db.session.query(Doctor).filter(
+        Doctor.status == "approved",
+        Doctor.regulatory_verification_status == "Verified",
+        Doctor.emergency_duty_opt_in.is_(True),
+    ).all()
+    locations = {
+        item.doctor_id: item
+        for item in admin_db.session.query(DoctorLiveLocation).filter(
+            DoctorLiveLocation.doctor_id.in_([doctor.id for doctor in doctors] or [-1])
+        ).all()
+    }
+    measured = []
+    for doctor in doctors:
+        location = locations.get(doctor.id)
+        is_on_duty, _reason = _doctor_is_on_emergency_duty(doctor, now)
+        if doctor.id in excluded or not is_on_duty or not _doctor_location_is_fresh(location, now):
+            continue
+        measured.append((
+            doctor,
+            _haversine_km(
+                latitude,
+                longitude,
+                float(location.latitude),
+                float(location.longitude),
+            ),
+        ))
+    measured.sort(key=lambda item: item[1])
+
+    radius_km = EMERGENCY_SEARCH_RADIUS_KM
+    while True:
+        nearby = [item for item in measured if item[1] <= radius_km]
+        if nearby or radius_km >= EMERGENCY_SEARCH_MAX_RADIUS_KM:
+            return nearby, radius_km
+        radius_km = min(EMERGENCY_SEARCH_MAX_RADIUS_KM, radius_km * 2)
+
+
+def _emergency_doctor_public_details(doctor, distance_km):
+    hospital = (doctor.hospital_name or "").strip()
+    street_address = (doctor.address or "").strip()
+    address_parts = [
+        part for part in (street_address, doctor.city, doctor.state) if part and part.strip()
+    ]
+    address = ", ".join(part.strip() for part in address_parts)
+    location_available = bool(street_address)
+    hospital_latitude = (
+        float(doctor.emergency_latitude)
+        if doctor.emergency_latitude is not None else None
+    )
+    hospital_longitude = (
+        float(doctor.emergency_longitude)
+        if doctor.emergency_longitude is not None else None
+    )
+    destination = (
+        f"{hospital_latitude},{hospital_longitude}"
+        if hospital_latitude is not None and hospital_longitude is not None
+        else ", ".join(part for part in (hospital, address) if part)
+    )
+    return {
+        "full_name": doctor.full_name,
+        "specialization": doctor.specialization,
+        "verified": (
+            doctor.status == "approved"
+            and doctor.regulatory_verification_status == "Verified"
+        ),
+        "phone": (doctor.phone or "").strip() or None if doctor.emergency_phone_share else None,
+        "hospital": hospital or None,
+        "address": address if location_available else None,
+        "location_label": address if location_available else "Location unavailable",
+        "hospital_latitude": hospital_latitude,
+        "hospital_longitude": hospital_longitude,
+        "distance_km": round(distance_km, 1) if distance_km is not None else None,
+        "maps_url": (
+            f"https://www.google.com/maps/dir/?api=1&destination={quote_plus(destination)}"
+            if destination else None
+        ),
+    }
+
+
+def _dispatch_emergency_request(
+    emergency, candidates=None, actor_type="system", actor_id=None
+):
+    previous_status = emergency.status
+    if (
+        emergency.patient_data_redacted_at
+        or emergency.patient_latitude is None
+        or emergency.patient_longitude is None
+    ):
+        emergency.current_doctor_id = None
+        emergency.status = "no_doctor_available"
+        emergency.updated_at = utcnow_naive()
+        if previous_status != emergency.status:
+            _record_emergency_event(
+                emergency,
+                emergency.status,
+                "Request cannot be reassigned because patient location was redacted.",
+                actor_type=actor_type,
+                actor_id=actor_id,
+            )
+        return False
+    already_notified = {
+        doctor_id for (doctor_id,) in admin_db.session.query(
+            EmergencyNotificationAttempt.doctor_id
+        ).filter_by(emergency_request_id=emergency.id).all()
+    }
+    if candidates is None:
+        candidates, _ = _find_nearby_doctors(
+            float(emergency.patient_latitude),
+            float(emergency.patient_longitude),
+            exclude_ids=already_notified,
+        )
+    else:
+        candidates = [candidate for candidate in candidates if candidate[0].id not in already_notified]
+    if not candidates:
+        emergency.current_doctor_id = None
+        emergency.status = "no_doctor_available"
+        emergency.updated_at = utcnow_naive()
+        if previous_status != emergency.status:
+            _record_emergency_event(
+                emergency,
+                emergency.status,
+                "No further verified doctor with a recorded location was available in range.",
+            )
+        return False
+
+    doctor, _distance_km = candidates[0]
+    attempt_number = admin_db.session.query(
+        admin_db.func.coalesce(admin_db.func.max(EmergencyNotificationAttempt.attempt_number), 0)
+    ).filter_by(emergency_request_id=emergency.id).scalar() + 1
+    admin_db.session.add(EmergencyNotificationAttempt(
+        emergency_request_id=emergency.id,
+        doctor_id=doctor.id,
+        attempt_number=attempt_number,
+        status="notified",
+        notified_at=utcnow_naive(),
+    ))
+    emergency.current_doctor_id = doctor.id
+    emergency.status = "notified"
+    emergency.updated_at = utcnow_naive()
+    _record_emergency_event(
+        emergency,
+        emergency.status,
+        f"Doctor notification attempt {attempt_number} sent.",
+            actor_type=actor_type,
+            actor_id=actor_id,
+    )
+    add_notification(
+        "doctor",
+        doctor.id,
+        "A public emergency-help request needs prompt attention. Open the secure request to view details.",
+        notif_type="emergency_request",
+        emergency_request_id=emergency.id,
+    )
+    return True
+
+
+def _record_emergency_event(
+    emergency, status, detail=None, actor_type=None, actor_id=None
+):
+    admin_db.session.add(EmergencyRequestEvent(
+        emergency_request_id=emergency.id,
+        status=status,
+        detail=detail,
+        actor_type=actor_type,
+        actor_id=actor_id,
+        created_at=utcnow_naive(),
+    ))
+
+
+def _handoff_emergency_request(emergency, detail, actor_type="system", actor_id=None):
+    doctor_id = emergency.current_doctor_id
+    if doctor_id:
+        attempt = admin_db.session.query(EmergencyNotificationAttempt).filter_by(
+            emergency_request_id=emergency.id,
+            doctor_id=doctor_id,
+        ).order_by(EmergencyNotificationAttempt.attempt_number.desc()).first()
+        if attempt and attempt.status in ("notified", "responded", "en_route", "arrived"):
+            attempt.status = "handed_over"
+    emergency.current_doctor_id = None
+    emergency.status = "escalated"
+    emergency.updated_at = utcnow_naive()
+    _record_emergency_event(
+        emergency,
+        "escalated",
+        detail,
+        actor_type=actor_type,
+        actor_id=actor_id,
+    )
+
+
+def _end_doctor_emergency_duty(doctor_id, detail, actor_type="doctor"):
+    admin_db.session.query(DoctorLiveLocation).filter_by(
+        doctor_id=doctor_id
+    ).delete(synchronize_session=False)
+    cases = admin_db.session.query(EmergencyRequest).filter(
+        EmergencyRequest.current_doctor_id == doctor_id,
+        EmergencyRequest.status.in_(ACTIVE_EMERGENCY_STATUSES),
+    ).with_for_update().all()
+    for emergency in cases:
+        if emergency.status == "notified":
+            attempt = admin_db.session.query(EmergencyNotificationAttempt).filter_by(
+                emergency_request_id=emergency.id,
+                doctor_id=doctor_id,
+            ).order_by(EmergencyNotificationAttempt.attempt_number.desc()).first()
+            if attempt and attempt.status == "notified":
+                attempt.status = "off_duty"
+            emergency.current_doctor_id = None
+            emergency.status = "searching"
+            emergency.updated_at = utcnow_naive()
+            _record_emergency_event(
+                emergency,
+                "searching",
+                "Previously assigned doctor went off duty; seeking another eligible doctor.",
+                actor_type=actor_type,
+                actor_id=doctor_id,
+            )
+            _dispatch_emergency_request(emergency)
+        else:
+            _handoff_emergency_request(
+                emergency,
+                detail,
+                actor_type=actor_type,
+                actor_id=doctor_id,
+            )
+
+
+def _process_expired_emergency_requests():
+    cutoff = utcnow_naive() - timedelta(minutes=EMERGENCY_ESCALATION_MINUTES)
+    with app.app_context():
+        # Apply retention first so expired cases cannot trigger a fresh
+        # location-based dispatch in this same worker cycle.
+        _redact_expired_emergency_patient_data()
+        request_ids = admin_db.session.query(EmergencyRequest.id).filter_by(
+            status="notified"
+        ).all()
+        for (request_id,) in request_ids:
+            emergency = admin_db.session.query(EmergencyRequest).filter_by(
+                id=request_id, status="notified"
+            ).with_for_update(skip_locked=True).first()
+            if not emergency:
+                continue
+            doctor = admin_db.session.get(Doctor, emergency.current_doctor_id)
+            location = (
+                admin_db.session.get(DoctorLiveLocation, doctor.id)
+                if doctor else None
+            )
+            on_duty, _reason = _doctor_is_on_emergency_duty(doctor)
+            if not on_duty or not _doctor_location_is_fresh(location):
+                attempt = admin_db.session.query(
+                    EmergencyNotificationAttempt
+                ).filter_by(
+                    emergency_request_id=emergency.id,
+                    doctor_id=emergency.current_doctor_id,
+                    status="notified",
+                ).order_by(
+                    EmergencyNotificationAttempt.attempt_number.desc()
+                ).first()
+                if attempt:
+                    attempt.status = "off_duty" if not on_duty else "location_stale"
+                emergency.current_doctor_id = None
+                emergency.status = "searching"
+                emergency.updated_at = utcnow_naive()
+                _record_emergency_event(
+                    emergency,
+                    "searching",
+                    "Assigned doctor was no longer eligible; seeking another eligible doctor.",
+                )
+                _dispatch_emergency_request(emergency)
+                admin_db.session.commit()
+                continue
+            previous_attempt = admin_db.session.query(
+                EmergencyNotificationAttempt
+            ).filter_by(
+                emergency_request_id=emergency.id,
+                doctor_id=emergency.current_doctor_id,
+                status="notified",
+            ).order_by(EmergencyNotificationAttempt.attempt_number.desc()).first()
+            if not previous_attempt or previous_attempt.notified_at > cutoff:
+                admin_db.session.rollback()
+                continue
+            previous_attempt.status = "no_response"
+            emergency.status = "searching"
+            _dispatch_emergency_request(emergency)
+            admin_db.session.commit()
+
+        active_ids = admin_db.session.query(EmergencyRequest.id).filter(
+            EmergencyRequest.status.in_(("responded", "en_route", "arrived"))
+        ).all()
+        for (request_id,) in active_ids:
+            emergency = admin_db.session.query(EmergencyRequest).filter(
+                EmergencyRequest.id == request_id,
+                EmergencyRequest.status.in_(("responded", "en_route", "arrived")),
+            ).with_for_update(skip_locked=True).first()
+            if not emergency or not emergency.current_doctor_id:
+                continue
+            doctor = admin_db.session.get(Doctor, emergency.current_doctor_id)
+            on_duty, _reason = _doctor_is_on_emergency_duty(doctor)
+            if not on_duty:
+                _handoff_emergency_request(
+                    emergency,
+                    "Assigned doctor reached shift end or went off duty; case handed to emergency coordination.",
+                )
+                admin_db.session.commit()
+
+        # Stale and off-duty device coordinates are not retained or dispatchable.
+        location_cutoff = utcnow_naive() - timedelta(
+            seconds=EMERGENCY_LOCATION_STALE_SECONDS
+        )
+        admin_db.session.query(DoctorLiveLocation).filter(
+            DoctorLiveLocation.updated_at < location_cutoff
+        ).delete(synchronize_session=False)
+        # A location is also removed as soon as scheduled duty ends or consent
+        # is withdrawn; stale values must never become dispatchable on re-login.
+        live_doctor_ids = [
+            doctor_id for (doctor_id,) in admin_db.session.query(
+                DoctorLiveLocation.doctor_id
+            ).all()
+        ]
+        off_duty_ids = []
+        for doctor_id in live_doctor_ids:
+            doctor = admin_db.session.get(Doctor, doctor_id)
+            eligible, _reason = _doctor_is_on_emergency_duty(doctor)
+            if not eligible:
+                off_duty_ids.append(doctor_id)
+        if off_duty_ids:
+            admin_db.session.query(DoctorLiveLocation).filter(
+                DoctorLiveLocation.doctor_id.in_(off_duty_ids)
+            ).delete(synchronize_session=False)
+        admin_db.session.commit()
+
+
+def _redact_expired_emergency_patient_data():
+    cutoff = utcnow_naive() - timedelta(days=EMERGENCY_PATIENT_RETENTION_DAYS)
+    expired = admin_db.session.query(EmergencyRequest).filter(
+        EmergencyRequest.created_at <= cutoff,
+        EmergencyRequest.patient_data_redacted_at.is_(None),
+    ).order_by(EmergencyRequest.id).with_for_update(skip_locked=True).limit(500).all()
+    if not expired:
+        return
+    now = utcnow_naive()
+    for emergency in expired:
+        if emergency.status in ACTIVE_EMERGENCY_STATUSES and emergency.current_doctor_id:
+            _handoff_emergency_request(
+                emergency,
+                "Patient details reached the 30-day retention limit; case handed to emergency coordination.",
+                actor_type="system",
+            )
+        emergency.patient_name = "Redacted"
+        emergency.patient_mobile = "Redacted"
+        emergency.patient_latitude = None
+        emergency.patient_longitude = None
+        emergency.patient_location_updated_at = None
+        emergency.patient_data_redacted_at = now
+        _record_emergency_event(
+            emergency,
+            emergency.status,
+            "Patient contact details and coordinates redacted after 30-day retention.",
+            actor_type="system",
+        )
+    admin_db.session.commit()
+    app.logger.info(
+        "Redacted patient details from %d expired emergency record(s).",
+        len(expired),
+    )
+
+
+def _emergency_escalation_worker():
+    while True:
+        try:
+            _process_expired_emergency_requests()
+        except Exception:
+            app.logger.warning("Emergency request escalation check failed.")
+            try:
+                admin_db.session.remove()
+            except Exception:
+                pass
+        threading.Event().wait(30)
 
 
 def check_appointment_expiry():
@@ -5196,9 +6429,29 @@ def doctor_login_required(f):
 def doctor_signup():
     if request.method == "POST":
         full_name = request.form.get("full_name", "").strip()
-        registration_number = request.form.get("registration_number", "").strip()
-        qualification = ", ".join(request.form.getlist("qualification_multi")) or request.form.get("qualification", "").strip()
-        specialization = ", ".join(request.form.getlist("specialization_multi")) or request.form.get("specialization", "").strip()
+        profession = request.form.get("profession", "").strip()
+        national_authority = request.form.get("national_regulatory_authority", "").strip()
+        state_or_ut = request.form.get("state_or_ut", "").strip()
+        state_council = request.form.get("state_registration_council", "").strip()
+        # Preserve the submitted spelling and punctuation; trim only when
+        # validating emptiness and duplicate registrations.
+        registration_number = request.form.get("professional_registration_number", "")
+        qualification_values = request.form.getlist("qualification_multi")
+        other_qualification = request.form.get("qualification_other", "").strip()
+        if other_qualification:
+            if "Other" in qualification_values:
+                qualification_values[qualification_values.index("Other")] = f"Other: {other_qualification}"
+            else:
+                qualification_values.append(other_qualification)
+        qualification = ", ".join(qualification_values) or request.form.get("qualification", "").strip()
+        specialization_values = request.form.getlist("specialization_multi")
+        other_specialization = request.form.get("specialization_other", "").strip()
+        if other_specialization:
+            if "Other" in specialization_values:
+                specialization_values[specialization_values.index("Other")] = f"Other: {other_specialization}"
+            else:
+                specialization_values.append(other_specialization)
+        specialization = ", ".join(specialization_values) or request.form.get("specialization", "").strip()
         hospital_name = request.form.get("hospital_name", "").strip()
         state = request.form.get("state", "").strip()
         district = request.form.get("district", "").strip()
@@ -5220,11 +6473,32 @@ def doctor_signup():
         bank_account_holder = request.form.get("bank_account_holder", "").strip()
 
         # Validation
-        required = [full_name, registration_number, qualification, specialization,
-                    hospital_name, state, district, city, address, phone, email,
-                    username, password]
-        if not all(required):
+        required = [
+            full_name, profession, national_authority, state_or_ut,
+            registration_number, qualification, specialization, hospital_name,
+            state, district, city, address, phone, email, username, password,
+        ]
+        if (
+            not all(required)
+            or (
+                national_authority != "Rehabilitation Council of India (RCI)"
+                and not state_council.strip()
+            )
+            or not registration_number.strip()
+            or len(qualification) > 200
+            or len(specialization) > 150
+        ):
             flash("All required fields must be filled.", "danger")
+            return redirect(url_for("doctor_signup"))
+        if (
+            len(profession) > 120
+            or national_authority not in NATIONAL_REGULATORY_AUTHORITY_OPTIONS
+            or state_or_ut not in STATE_OR_UT_OPTIONS
+            or len(state_council) > 180
+            or len(registration_number) > 150
+            or "\x00" in registration_number
+        ):
+            flash("Enter valid professional regulatory information.", "danger")
             return redirect(url_for("doctor_signup"))
 
         if password != confirm_password:
@@ -5239,13 +6513,20 @@ def doctor_signup():
             flash("Username is already taken. Please choose another username.", "danger")
             return redirect(url_for("doctor_signup"))
 
-        # Email is reusable. The professional registration number remains
-        # unique for doctors.
-        existing = admin_db.session.query(Doctor).filter(
-            Doctor.registration_number == registration_number
-        ).first()
-        if existing:
-            flash("Medical registration number is already registered.", "danger")
+        if _doctor_registration_exists(
+            national_authority, state_or_ut, state_council, registration_number
+        ):
+            flash("That professional registration number is already registered with this council.", "danger")
+            return redirect(url_for("doctor_signup"))
+
+        required_doc_fields = ("govt_id", "medical_cert", "degree_cert")
+        if any(
+            not request.files.get(field)
+            or not request.files[field].filename
+            or not allowed_doc_file(request.files[field].filename)
+            for field in required_doc_fields
+        ):
+            flash("Upload a valid government ID, registration certificate, and professional degree certificate.", "danger")
             return redirect(url_for("doctor_signup"))
 
         # Handle profile photo
@@ -5253,7 +6534,8 @@ def doctor_signup():
         if "profile_photo" in request.files:
             file = request.files["profile_photo"]
             if file and file.filename and allowed_file(file.filename):
-                fname = secure_filename(f"{registration_number}_{file.filename}")
+                safe_registration_number = secure_filename(registration_number) or "professional-registration"
+                fname = secure_filename(f"{safe_registration_number}_{file.filename}")
                 save_path = os.path.join(app.config["UPLOAD_FOLDER"], fname)
                 file.save(save_path)
                 profile_photo_path = f"uploads/doctors/{fname}"
@@ -5273,6 +6555,11 @@ def doctor_signup():
             full_name=full_name,
             username=username,
             registration_number=registration_number,
+            profession=profession,
+            national_regulatory_authority=national_authority,
+            state_or_ut=state_or_ut,
+            state_registration_council=state_council,
+            professional_registration_number=registration_number,
             qualification=qualification,
             specialization=specialization,
             hospital_name=hospital_name,
@@ -5294,20 +6581,45 @@ def doctor_signup():
             bank_account_holder=bank_account_holder or None,
         )
         admin_db.session.add(doctor)
-        admin_db.session.flush()  # get doctor.id before saving docs
+        try:
+            admin_db.session.flush()  # get doctor.id before saving docs
+        except IntegrityError as exc:
+            admin_db.session.rollback()
+            constraint_name = getattr(
+                getattr(getattr(exc, "orig", None), "diag", None),
+                "constraint_name",
+                None,
+            )
+            if constraint_name in {
+                "doctors_regulatory_registration_unique",
+                "doctors_registration_number_key",
+            }:
+                if profile_photo_path:
+                    photo_path = os.path.join(app.static_folder, profile_photo_path)
+                    if os.path.isfile(photo_path):
+                        os.remove(photo_path)
+                flash(
+                    "That professional registration number is already registered with this council.",
+                    "danger",
+                )
+                return redirect(url_for("doctor_signup"))
+            raise
 
         # Handle document uploads
         doc_fields = [
             ("govt_id", "Government Photo ID"),
-            ("medical_cert", "Medical Council Registration Certificate"),
-            ("degree_cert", "Medical Degree Certificate"),
+            ("medical_cert", "Registration Certificate / Professional Certificate"),
+            ("degree_cert", "Professional Qualification / Degree Certificate"),
             ("hospital_id", "Hospital ID / Employment Letter"),
         ]
         for field_name, field_label in doc_fields:
             if field_name in request.files:
                 f = request.files[field_name]
                 if f and f.filename and allowed_doc_file(f.filename):
-                    safe_name = secure_filename(f"{registration_number}_{field_name}_{f.filename}")
+                    safe_registration_number = secure_filename(registration_number) or "professional-registration"
+                    safe_name = secure_filename(
+                        f"{safe_registration_number}_{field_name}_{f.filename}"
+                    )
                     save_path = os.path.join(app.config["DOCS_FOLDER"], safe_name)
                     f.save(save_path)
                     doc = DoctorDocument(
@@ -5335,7 +6647,11 @@ def doctor_signup():
         session["registration_verification"] = {"owner_type": "doctor", "owner_id": doctor.id}
         return redirect(url_for("verification_status"))
 
-    return render_template("doctor_signup.html")
+    return render_template(
+        "doctor_signup.html",
+        regulatory_authority_options=NATIONAL_REGULATORY_AUTHORITY_OPTIONS,
+        state_or_ut_options=STATE_OR_UT_OPTIONS,
+    )
 
 
 # ── Doctor Login ───────────────────────────────────────────────────────────────
@@ -5400,6 +6716,12 @@ def doctor_change_email():
 
 @app.route("/doctor/logout")
 def doctor_logout():
+    doctor_id = session.get("doctor_id")
+    if doctor_id:
+        _end_doctor_emergency_duty(
+            doctor_id, "Doctor logged out; active case handed to coordination."
+        )
+        admin_db.session.commit()
     session.pop("doctor_id", None)
     session.pop("doctor_name", None)
     session.pop("doctor_email", None)
@@ -5418,7 +6740,7 @@ def doctor_dashboard():
         session.pop("doctor_id", None)
         return redirect(url_for("doctor_login"))
 
-    today = datetime.utcnow().date()
+    today = datetime.now(APP_TIMEZONE).date()
     all_appts = doctor.appointments
 
     today_appts = sorted(
@@ -5433,11 +6755,67 @@ def doctor_dashboard():
         [a for a in all_appts if a.appointment_date < today],
         key=lambda x: x.appointment_date, reverse=True
     )
-    total_patients = len(set(a.patient_id for a in all_appts))
+    doctor_metrics = _doctor_metrics([doctor.id])[doctor.id]
+    recent_reviews = admin_db.session.query(DoctorReview).filter_by(
+        doctor_id=doctor.id, status="published"
+    ).order_by(DoctorReview.created_at.desc()).limit(5).all()
+
+    history_period = request.args.get("history_period", "all")
+    history_query = admin_db.session.query(Appointment).filter_by(
+        doctor_id=doctor.id, status="Completed"
+    )
+    date_from = date_to = None
+    if history_period == "month":
+        local_now = datetime.now(APP_TIMEZONE)
+        month_start = local_now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        month_start_utc = month_start.astimezone(timezone.utc).replace(tzinfo=None)
+        history_query = history_query.filter(
+            Appointment.completed_at >= month_start_utc
+        )
+    elif history_period == "custom":
+        try:
+            date_from = datetime.strptime(request.args.get("date_from", ""), "%Y-%m-%d").date()
+        except ValueError:
+            date_from = None
+        try:
+            date_to = datetime.strptime(request.args.get("date_to", ""), "%Y-%m-%d").date()
+        except ValueError:
+            date_to = None
+        if date_from:
+            start_local = datetime.combine(date_from, datetime.min.time(), APP_TIMEZONE)
+            history_query = history_query.filter(
+                Appointment.completed_at >= start_local.astimezone(timezone.utc).replace(tzinfo=None)
+            )
+        if date_to:
+            end_local = datetime.combine(date_to + timedelta(days=1), datetime.min.time(), APP_TIMEZONE)
+            history_query = history_query.filter(
+                Appointment.completed_at < end_local.astimezone(timezone.utc).replace(tzinfo=None)
+            )
+    else:
+        history_period = "all"
+    try:
+        history_page = max(1, int(request.args.get("history_page", "1")))
+    except ValueError:
+        history_page = 1
+    history_pagination = history_query.order_by(
+        Appointment.completed_at.desc().nullslast(),
+        Appointment.appointment_date.desc(),
+        Appointment.id.desc(),
+    ).paginate(page=history_page, per_page=50, error_out=False)
 
     unread_notif_count = admin_db.session.query(Notification).filter_by(
         recipient_type="doctor", recipient_id=doctor.id, is_read=False
     ).count()
+    on_duty, duty_reason = _doctor_is_on_emergency_duty(doctor)
+    live_location = admin_db.session.get(DoctorLiveLocation, doctor.id)
+    if not doctor.emergency_duty_opt_in:
+        emergency_duty_status = "Not enrolled for emergency duty"
+    elif not on_duty:
+        emergency_duty_status = duty_reason
+    elif _doctor_location_is_fresh(live_location):
+        emergency_duty_status = "On duty · location updates are current"
+    else:
+        emergency_duty_status = "On duty · waiting for location permission or a fresh update"
 
     return render_template(
         "doctor_dashboard.html",
@@ -5445,10 +6823,132 @@ def doctor_dashboard():
         today_appts=today_appts,
         upcoming_appts=upcoming_appts,
         previous_appts=previous_appts,
-        total_patients=total_patients,
+        total_patients=doctor_metrics["patients_served"],
+        doctor_metrics=doctor_metrics,
+        recent_reviews=recent_reviews,
+        history_pagination=history_pagination,
+        history_period=history_period,
+        history_date_from=date_from,
+        history_date_to=date_to,
         today=today,
         unread_notif_count=unread_notif_count,
+        emergency_duty_status=emergency_duty_status,
+        emergency_duty_eligible=on_duty,
+        emergency_duty_csrf_token=_review_csrf_token(),
+        emergency_location_updated_at=(
+            local_datetime(live_location.updated_at)
+            if _doctor_location_is_fresh(live_location) else None
+        ),
     )
+
+
+@app.route("/doctor/emergency-duty/status")
+@doctor_login_required
+def doctor_emergency_duty_status():
+    doctor = admin_db.session.get(Doctor, session["doctor_id"])
+    if not doctor:
+        return jsonify(error="Doctor account not found."), 404
+    eligible, reason = _doctor_is_on_emergency_duty(doctor)
+    location = admin_db.session.get(DoctorLiveLocation, doctor.id)
+    return jsonify(
+        opted_in=bool(doctor.emergency_duty_opt_in),
+        eligible=eligible,
+        reason=reason,
+        location_fresh=_doctor_location_is_fresh(location),
+        location_updated_at=(
+            local_datetime(location.updated_at)
+            if _doctor_location_is_fresh(location) else None
+        ),
+        stale_after_seconds=EMERGENCY_LOCATION_STALE_SECONDS,
+    )
+
+
+@app.route("/doctor/emergency-duty/location", methods=["POST"])
+@doctor_login_required
+def doctor_update_emergency_location():
+    if not request.is_json:
+        abort(415)
+    data = request.get_json(silent=True) or {}
+    if not _valid_review_csrf_token(str(data.get("csrf_token", ""))):
+        abort(400)
+    doctor = admin_db.session.get(Doctor, session["doctor_id"])
+    if not doctor:
+        return jsonify(error="Doctor account not found."), 404
+    eligible, reason = _doctor_is_on_emergency_duty(doctor)
+    if not eligible:
+        admin_db.session.query(DoctorLiveLocation).filter_by(
+            doctor_id=doctor.id
+        ).delete(synchronize_session=False)
+        admin_db.session.commit()
+        return jsonify(error=reason, eligible=False), 409
+    try:
+        latitude = float(data.get("latitude"))
+        longitude = float(data.get("longitude"))
+        accuracy = float(data.get("accuracy_meters"))
+    except (TypeError, ValueError):
+        return jsonify(error="Coordinates and GPS accuracy are required."), 400
+    if (
+        not math.isfinite(latitude)
+        or not math.isfinite(longitude)
+        or not (-90 <= latitude <= 90 and -180 <= longitude <= 180)
+    ):
+        return jsonify(error="Coordinates are out of range."), 400
+    if accuracy is not None and (
+        not math.isfinite(accuracy)
+        or accuracy <= 0
+        or accuracy > EMERGENCY_MAX_LOCATION_ACCURACY_METERS
+    ):
+        return jsonify(
+            error=(
+                "GPS accuracy must be positive and within "
+                f"{EMERGENCY_MAX_LOCATION_ACCURACY_METERS} metres."
+            )
+        ), 400
+
+    updated_at = utcnow_naive()
+    # A doctor may have the dashboard open in multiple tabs. Atomic upsert
+    # prevents a concurrent first fix from racing on the doctor_id primary key.
+    statement = pg_insert(DoctorLiveLocation).values(
+        doctor_id=doctor.id,
+        latitude=latitude,
+        longitude=longitude,
+        accuracy_meters=accuracy,
+        updated_at=updated_at,
+    )
+    statement = statement.on_conflict_do_update(
+        index_elements=[DoctorLiveLocation.doctor_id],
+        set_={
+            "latitude": statement.excluded.latitude,
+            "longitude": statement.excluded.longitude,
+            "accuracy_meters": statement.excluded.accuracy_meters,
+            "updated_at": statement.excluded.updated_at,
+        },
+    )
+    admin_db.session.execute(statement)
+    admin_db.session.commit()
+    return jsonify(
+        ok=True,
+        updated_at=local_datetime(updated_at),
+        stale_after_seconds=EMERGENCY_LOCATION_STALE_SECONDS,
+    )
+
+
+@app.route("/doctor/emergency-duty/stop", methods=["POST"])
+@doctor_login_required
+def doctor_stop_emergency_duty():
+    if not _valid_review_csrf_token(request.form.get("csrf_token", "")):
+        abort(400)
+    doctor = admin_db.session.get(Doctor, session["doctor_id"])
+    if not doctor:
+        return jsonify(error="Doctor account not found."), 404
+    doctor.emergency_duty_opt_in = False
+    _end_doctor_emergency_duty(
+        doctor.id,
+        "Doctor went off duty; active case handed to emergency coordination.",
+        actor_type="doctor",
+    )
+    admin_db.session.commit()
+    return jsonify(ok=True, status="off_duty")
 
 
 # ── Doctor Edit Profile ────────────────────────────────────────────────────────
@@ -5461,6 +6961,8 @@ def doctor_edit_profile():
         return redirect(url_for("doctor_login"))
 
     if request.method == "POST":
+        if not _valid_review_csrf_token(request.form.get("csrf_token", "")):
+            abort(400)
         doctor.full_name = request.form.get("full_name", doctor.full_name).strip()
         new_qual = ", ".join(request.form.getlist("qualification_multi"))
         if new_qual:
@@ -5490,16 +6992,91 @@ def doctor_edit_profile():
         except ValueError:
             pass
         new_days = request.form.get("available_days", "").strip()
-        if new_days:
+        if "available_days" in request.form:
             doctor.available_days = new_days
         avail_from = request.form.get("available_from", "").strip()
         avail_to = request.form.get("available_to", "").strip()
         if avail_from and avail_to:
             doctor.available_time = f"{avail_from}-{avail_to}"
+        elif "available_from" in request.form and "available_to" in request.form:
+            doctor.available_time = ""
         else:
             avail_time = request.form.get("available_time", "").strip()
             if avail_time:
                 doctor.available_time = avail_time
+
+        previous_duty_opt_in = bool(doctor.emergency_duty_opt_in)
+        wants_emergency_duty = request.form.get("emergency_duty_opt_in") == "yes"
+        wants_phone_sharing = request.form.get("emergency_phone_share") == "yes"
+        if wants_emergency_duty and not _doctor_schedule_is_configured(doctor):
+            admin_db.session.rollback()
+            flash(
+                "To enable emergency duty, save at least one working day and valid working hours.",
+                "danger",
+            )
+            return redirect(url_for("doctor_edit_profile"))
+        doctor.emergency_duty_opt_in = wants_emergency_duty
+        if wants_emergency_duty:
+            doctor.emergency_duty_consent_at = utcnow_naive()
+        doctor.emergency_phone_share = wants_phone_sharing
+        if wants_phone_sharing:
+            doctor.emergency_phone_share_consent_at = utcnow_naive()
+        if previous_duty_opt_in and not wants_emergency_duty:
+            _end_doctor_emergency_duty(
+                doctor.id,
+                "Doctor withdrew emergency-duty consent.",
+                actor_type="doctor",
+            )
+
+        regulatory_fields = {
+            "national_regulatory_authority": 160,
+            "state_or_ut": 100,
+            "state_registration_council": 180,
+            "professional_registration_number": 150,
+        }
+        regulatory_updates = {}
+        for field, max_length in regulatory_fields.items():
+            if field in request.form:
+                value = request.form.get(field, "").strip()
+                if len(value) > max_length or "\x00" in value:
+                    flash("Please check the professional registration information.", "danger")
+                    return redirect(url_for("doctor_edit_profile"))
+                regulatory_updates[field] = value
+        if regulatory_updates:
+            effective_updates = {
+                field: value or getattr(doctor, field)
+                for field, value in regulatory_updates.items()
+            }
+            changed_registration = any(
+                getattr(doctor, field) != value
+                for field, value in effective_updates.items()
+            )
+            for field, value in effective_updates.items():
+                setattr(doctor, field, value)
+            doctor.professional_registration_number = (
+                doctor.professional_registration_number or doctor.registration_number
+            )
+            doctor.registration_number = doctor.professional_registration_number
+            if changed_registration:
+                doctor.regulatory_verification_status = "Pending Verification"
+
+        raw_lat = request.form.get(
+            "service_latitude", request.form.get("emergency_latitude", "")
+        ).strip()
+        raw_lon = request.form.get(
+            "service_longitude", request.form.get("emergency_longitude", "")
+        ).strip()
+        if raw_lat or raw_lon:
+            try:
+                emergency_lat, emergency_lon = float(raw_lat), float(raw_lon)
+            except ValueError:
+                flash("Enter both clinic location coordinates in decimal degrees.", "danger")
+                return redirect(url_for("doctor_edit_profile"))
+            if not (-90 <= emergency_lat <= 90 and -180 <= emergency_lon <= 180):
+                flash("Enter valid clinic location coordinates.", "danger")
+                return redirect(url_for("doctor_edit_profile"))
+            doctor.emergency_latitude = emergency_lat
+            doctor.emergency_longitude = emergency_lon
         # Regenerate auto slots if availability changed
         generate_auto_slots(doctor)
 
@@ -5525,7 +7102,13 @@ def doctor_edit_profile():
         flash("Profile updated successfully.", "success")
         return redirect(url_for("doctor_dashboard"))
 
-    return render_template("doctor_edit_profile.html", doctor=doctor)
+    return render_template(
+        "doctor_edit_profile.html",
+        doctor=doctor,
+        regulatory_authority_options=NATIONAL_REGULATORY_AUTHORITY_OPTIONS,
+        state_or_ut_options=STATE_OR_UT_OPTIONS,
+        csrf_token=_review_csrf_token(),
+    )
 
 
 # ── Doctor Update Appointment Status ──────────────────────────────────────────
@@ -5571,12 +7154,14 @@ def doctor_update_appointment_status(appt_id):
             )
         elif status == "Completed":
             appt.status = status
-            add_notification(
-                "patient", appt.patient_id,
-                f"Your appointment with Dr. {appt.doctor.full_name} on "
-                f"{appt.appointment_date.strftime('%d %b %Y')} has been marked as completed.",
-                appointment_id=appt.id, notif_type="completed"
-            )
+            if old_status != "Completed":
+                appt.completed_at = utcnow_naive()
+                add_notification(
+                    "patient", appt.patient_id,
+                    f"Your appointment with Dr. {appt.doctor.full_name} on "
+                    f"{appt.appointment_date.strftime('%d %b %Y')} has been marked as completed.",
+                    appointment_id=appt.id, notif_type="completed"
+                )
         elif status == "Cancelled by Doctor":
             appt.status = "Cancelled by Doctor"
             appt.cancelled_by = "doctor"
@@ -5650,6 +7235,7 @@ def find_doctors():
         query = query.filter(Doctor.specialization.ilike(f"%{specialization}%"))
 
     doctors = query.order_by(Doctor.full_name).all()
+    doctor_metrics = _doctor_metrics([doctor.id for doctor in doctors])
 
     # Distinct values for filter dropdowns
     all_approved = admin_db.session.query(Doctor).filter_by(status="approved").all()
@@ -5661,6 +7247,7 @@ def find_doctors():
         doctors=doctors,
         states=states,
         specializations=specializations,
+        doctor_metrics=doctor_metrics,
         filters=dict(state=state, district=district, city=city, hospital=hospital, specialization=specialization),
     )
 
@@ -5674,7 +7261,209 @@ def doctor_detail(doctor_id):
     if not doctor or doctor.status != "approved":
         flash("Doctor not found.", "danger")
         return redirect(url_for("find_doctors"))
-    return render_template("doctor_detail.html", doctor=doctor)
+    metrics = _doctor_metrics([doctor.id])[doctor.id]
+    reviews = admin_db.session.query(DoctorReview).filter_by(
+        doctor_id=doctor.id, status="published"
+    ).order_by(DoctorReview.created_at.desc()).limit(10).all()
+    return render_template(
+        "doctor_detail.html",
+        doctor=doctor,
+        metrics=metrics,
+        reviews=reviews,
+        csrf_token=_review_csrf_token(),
+    )
+
+
+@app.route("/visited-doctors")
+@login_required
+def visited_doctors():
+    completed_appointments = admin_db.session.query(Appointment).filter_by(
+        patient_id=session["user_id"], status="Completed"
+    ).order_by(
+        Appointment.completed_at.desc().nullslast(),
+        Appointment.appointment_date.desc(),
+        Appointment.id.desc(),
+    ).all()
+    visited = {}
+    for appointment in completed_appointments:
+        visited.setdefault(
+            appointment.doctor_id,
+            {
+                "doctor": appointment.doctor,
+                "last_visited": appointment.completed_at,
+                "last_appointment_date": appointment.appointment_date,
+            },
+        )
+
+    doctor_ids = list(visited)
+    existing_reviews = {}
+    if doctor_ids:
+        existing_reviews = {
+            review.doctor_id: review
+            for review in admin_db.session.query(DoctorReview).filter(
+                DoctorReview.user_id == session["user_id"],
+                DoctorReview.doctor_id.in_(doctor_ids),
+            ).all()
+        }
+    eligible_doctors = [
+        {
+            **details,
+            "review": existing_reviews.get(doctor_id),
+        }
+        for doctor_id, details in visited.items()
+    ]
+    my_reviews = admin_db.session.query(DoctorReview).filter_by(
+        user_id=session["user_id"]
+    ).order_by(DoctorReview.updated_at.desc()).all()
+    return render_template(
+        "visited_doctors.html",
+        eligible_doctors=eligible_doctors,
+        my_reviews=my_reviews,
+        csrf_token=_review_csrf_token(),
+    )
+
+
+def _validate_review_form():
+    try:
+        rating = int(request.form.get("rating", ""))
+    except (TypeError, ValueError):
+        return None, None, "Choose a rating from 1 to 5 stars."
+    if rating < 1 or rating > 5:
+        return None, None, "Choose a rating from 1 to 5 stars."
+    review_text = request.form.get("review_text", "").strip()
+    review_text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", review_text)
+    if len(review_text) > 2000:
+        return None, None, "Reviews must be 2,000 characters or fewer."
+    return rating, review_text, None
+
+
+@app.route("/doctor-reviews/submit", methods=["POST"])
+@login_required
+def submit_doctor_review():
+    if not _valid_review_csrf_token(request.form.get("csrf_token", "")):
+        abort(400)
+    try:
+        doctor_id = int(request.form.get("doctor_id", ""))
+    except (TypeError, ValueError):
+        abort(400)
+
+    doctor = admin_db.session.get(Doctor, doctor_id)
+    if not doctor or not _user_has_completed_visit(session["user_id"], doctor_id):
+        abort(403)
+    rating, review_text, error = _validate_review_form()
+    if error:
+        flash(error, "danger")
+        return redirect(url_for("visited_doctors"))
+
+    review = admin_db.session.query(DoctorReview).filter_by(
+        user_id=session["user_id"], doctor_id=doctor_id
+    ).first()
+    is_update = review is not None
+    if review is None:
+        review = DoctorReview(
+            user_id=session["user_id"],
+            doctor_id=doctor_id,
+            rating=rating,
+            review_text=review_text,
+            status="published",
+        )
+        admin_db.session.add(review)
+    else:
+        review.rating = rating
+        review.review_text = review_text
+        if review.status != "hidden":
+            review.status = "published"
+    try:
+        admin_db.session.commit()
+    except IntegrityError:
+        admin_db.session.rollback()
+        # A concurrent submission may have created the unique user/doctor row.
+        review = admin_db.session.query(DoctorReview).filter_by(
+            user_id=session["user_id"], doctor_id=doctor_id
+        ).first()
+        if review is None:
+            raise
+        review.rating = rating
+        review.review_text = review_text
+        if review.status != "hidden":
+            review.status = "published"
+        admin_db.session.commit()
+        is_update = True
+    flash(
+        "Your review was updated and is visible on the doctor's profile."
+        if is_update else "Your review is now visible on the doctor's profile.",
+        "success",
+    )
+    return redirect(url_for("visited_doctors"))
+
+
+@app.route("/doctor-reviews/<int:review_id>/edit", methods=["GET", "POST"])
+@login_required
+def edit_doctor_review(review_id):
+    review = admin_db.session.query(DoctorReview).filter_by(
+        id=review_id, user_id=session["user_id"]
+    ).first_or_404()
+    if request.method == "POST":
+        if not _valid_review_csrf_token(request.form.get("csrf_token", "")):
+            abort(400)
+        rating, review_text, error = _validate_review_form()
+        if error:
+            flash(error, "danger")
+            return redirect(url_for("edit_doctor_review", review_id=review.id))
+        review.rating = rating
+        review.review_text = review_text
+        if review.status != "hidden":
+            review.status = "published"
+        admin_db.session.commit()
+        flash("Your review was updated.", "success")
+        return redirect(url_for("visited_doctors"))
+    return render_template(
+        "edit_doctor_review.html",
+        review=review,
+        csrf_token=_review_csrf_token(),
+    )
+
+
+@app.route("/doctor-reviews/<int:review_id>/delete", methods=["POST"])
+@login_required
+def delete_doctor_review(review_id):
+    if not _valid_review_csrf_token(request.form.get("csrf_token", "")):
+        abort(400)
+    review = admin_db.session.query(DoctorReview).filter_by(
+        id=review_id, user_id=session["user_id"]
+    ).first_or_404()
+    admin_db.session.delete(review)
+    admin_db.session.commit()
+    flash("Your review was deleted.", "success")
+    return redirect(url_for("visited_doctors"))
+
+
+@app.route("/doctor-reviews/<int:review_id>/report", methods=["POST"])
+@login_required
+def report_doctor_review(review_id):
+    if not _valid_review_csrf_token(request.form.get("csrf_token", "")):
+        abort(400)
+    review = admin_db.session.get(DoctorReview, review_id)
+    if not review or review.status != "published":
+        abort(404)
+    reason = request.form.get("reason", "").strip()
+    reason = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", reason)
+    if not reason or len(reason) > 500:
+        flash("Please provide a short reason (500 characters or fewer).", "danger")
+        return redirect(url_for("doctor_detail", doctor_id=review.doctor_id))
+    report = DoctorReviewReport(
+        review_id=review.id,
+        reporter_user_id=session["user_id"],
+        reason=reason,
+    )
+    admin_db.session.add(report)
+    try:
+        admin_db.session.commit()
+        flash("Your report was sent to the administrator for review.", "success")
+    except IntegrityError:
+        admin_db.session.rollback()
+        flash("You have already reported this review.", "info")
+    return redirect(url_for("doctor_detail", doctor_id=review.doctor_id))
 
 
 # ── Patient: Book Appointment ──────────────────────────────────────────────────
@@ -6091,7 +7880,59 @@ def admin_doctor_detail(doctor_id):
             owner_type="doctor", owner_id=doctor.id
         ).all()
     }
-    return render_template("admin/doctor_detail.html", doctor=doctor, doc_verifications=doc_verifications)
+    regulatory_audits = admin_db.session.query(
+        DoctorRegulatoryVerificationAudit
+    ).filter_by(doctor_id=doctor.id).order_by(
+        DoctorRegulatoryVerificationAudit.created_at.desc()
+    ).limit(20).all()
+    return render_template(
+        "admin/doctor_detail.html",
+        doctor=doctor,
+        doc_verifications=doc_verifications,
+        regulatory_audits=regulatory_audits,
+        csrf_token=_review_csrf_token(),
+    )
+
+
+@app.route("/admin/doctors/<int:doctor_id>/regulatory-status", methods=["POST"])
+@admin_panel_login_required
+def admin_update_doctor_regulatory_status(doctor_id):
+    doctor = admin_db.session.get(Doctor, doctor_id)
+    if not doctor:
+        abort(404)
+    if not _valid_review_csrf_token(request.form.get("csrf_token", "")):
+        abort(400)
+    new_status = request.form.get("status", "").strip()
+    note = request.form.get("note", "").strip()
+    if new_status not in ("Pending Verification", "Verified", "Rejected"):
+        abort(400)
+    if not note or len(note) > 500:
+        flash("Add a short note explaining the regulatory verification decision.", "danger")
+        return redirect(url_for("admin_doctor_detail", doctor_id=doctor.id))
+    council_required = doctor.national_regulatory_authority != "Rehabilitation Council of India (RCI)"
+    registration_details_complete = all((
+            doctor.national_regulatory_authority,
+            doctor.state_or_ut,
+            doctor.professional_registration_number or doctor.registration_number,
+        )) and (
+            not council_required or bool(doctor.state_registration_council)
+        )
+    if new_status == "Verified" and not registration_details_complete:
+        flash("Complete the separate regulatory fields before verifying this doctor.", "danger")
+        return redirect(url_for("admin_doctor_detail", doctor_id=doctor.id))
+    previous_status = doctor.regulatory_verification_status or "Pending Verification"
+    if previous_status != new_status:
+        doctor.regulatory_verification_status = new_status
+        admin_db.session.add(DoctorRegulatoryVerificationAudit(
+            doctor_id=doctor.id,
+            admin_id=session["admin_id"],
+            previous_status=previous_status,
+            new_status=new_status,
+            note=note,
+        ))
+        admin_db.session.commit()
+    flash("Professional registration verification status saved.", "success")
+    return redirect(url_for("admin_doctor_detail", doctor_id=doctor.id))
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -6207,6 +8048,173 @@ def doctor_notifications():
     ).update({"is_read": True})
     admin_db.session.commit()
     return render_template("doctor_notifications.html", notifications=notifs)
+
+
+@app.route("/doctor/emergency/<int:request_id>")
+@doctor_login_required
+def doctor_view_emergency(request_id):
+    doctor_id = session["doctor_id"]
+    emergency = admin_db.session.query(EmergencyRequest).filter(
+        EmergencyRequest.id == request_id,
+        EmergencyRequest.current_doctor_id == doctor_id,
+        EmergencyRequest.status.in_(ACTIVE_EMERGENCY_STATUSES),
+    ).first_or_404()
+    attempt = admin_db.session.query(EmergencyNotificationAttempt).filter_by(
+        emergency_request_id=emergency.id,
+        doctor_id=doctor_id,
+    ).order_by(EmergencyNotificationAttempt.attempt_number.desc()).first()
+    if not attempt or attempt.status not in ("notified", "responded", "en_route", "arrived"):
+        abort(404)
+    admin_db.session.query(Notification).filter_by(
+        recipient_type="doctor",
+        recipient_id=doctor_id,
+        emergency_request_id=emergency.id,
+    ).update({"is_read": True})
+    events = admin_db.session.query(EmergencyRequestEvent).filter_by(
+        emergency_request_id=emergency.id
+    ).order_by(EmergencyRequestEvent.created_at.asc()).all()
+    admin_db.session.commit()
+    return render_template(
+        "doctor_emergency_request.html",
+        emergency=emergency,
+        attempt=attempt,
+        events=events,
+        csrf_token=_review_csrf_token(),
+        tracking_url=url_for("doctor_emergency_tracking", request_id=request_id),
+    )
+
+
+@app.route("/doctor/emergency/<int:request_id>/map")
+@doctor_login_required
+def doctor_emergency_map(request_id):
+    emergency = admin_db.session.query(EmergencyRequest).filter(
+        EmergencyRequest.id == request_id,
+        EmergencyRequest.current_doctor_id == session["doctor_id"],
+        EmergencyRequest.status.in_(ACTIVE_EMERGENCY_STATUSES),
+    ).first_or_404()
+    return render_template(
+        "doctor_emergency_map.html",
+        emergency=emergency,
+        tracking_url=url_for("doctor_emergency_tracking", request_id=request_id),
+        emergency_url=url_for("doctor_view_emergency", request_id=request_id),
+    )
+
+
+@app.route("/doctor/emergency/<int:request_id>/tracking")
+@doctor_login_required
+def doctor_emergency_tracking(request_id):
+    doctor_id = session["doctor_id"]
+    emergency = admin_db.session.query(EmergencyRequest).filter(
+        EmergencyRequest.id == request_id,
+        EmergencyRequest.current_doctor_id == doctor_id,
+        EmergencyRequest.status.in_(ACTIVE_EMERGENCY_STATUSES),
+    ).first()
+    if not emergency:
+        return jsonify(error="This emergency case is no longer assigned to you."), 404
+    attempt = admin_db.session.query(EmergencyNotificationAttempt).filter_by(
+        emergency_request_id=emergency.id,
+        doctor_id=doctor_id,
+    ).order_by(EmergencyNotificationAttempt.attempt_number.desc()).first()
+    if not attempt or attempt.status not in ("notified", "responded", "en_route", "arrived"):
+        return jsonify(error="This emergency case is no longer assigned to you."), 404
+
+    doctor = admin_db.session.get(Doctor, doctor_id)
+    tracking = _emergency_patient_tracking(emergency)
+    return jsonify(
+        status=emergency.status,
+        message=_emergency_status_message(emergency.status, emergency),
+        patient_name="Redacted" if emergency.patient_data_redacted_at else emergency.patient_name,
+        patient_mobile=None if emergency.patient_data_redacted_at else emergency.patient_mobile,
+        patient_location=tracking["patient_location"],
+        patient_location_stale=tracking["patient_location_stale"],
+        patient_data_redacted=tracking["patient_data_redacted"],
+        doctor_location=tracking["doctor_location"],
+        doctor_location_stale=tracking["location_stale"],
+        doctor={
+            "full_name": doctor.full_name,
+            "hospital": (doctor.hospital_name or "").strip() or None,
+            "phone": (doctor.phone or "").strip() or None,
+        } if doctor else None,
+    )
+
+
+@app.route("/doctor/emergency/<int:request_id>/status", methods=["POST"])
+@doctor_login_required
+def doctor_update_emergency_status(request_id):
+    doctor_id = session["doctor_id"]
+    emergency = admin_db.session.query(EmergencyRequest).filter(
+        EmergencyRequest.id == request_id,
+        EmergencyRequest.current_doctor_id == doctor_id,
+        EmergencyRequest.status.in_(ACTIVE_EMERGENCY_STATUSES),
+    ).with_for_update().first_or_404()
+    attempt = admin_db.session.query(EmergencyNotificationAttempt).filter_by(
+        emergency_request_id=emergency.id,
+        doctor_id=doctor_id,
+    ).order_by(EmergencyNotificationAttempt.attempt_number.desc()).first()
+    if not attempt or attempt.status not in ("notified", "responded", "en_route", "arrived"):
+        abort(404)
+    if not _valid_review_csrf_token(request.form.get("csrf_token", "")):
+        abort(400)
+
+    action = request.form.get("action", "")
+    now = utcnow_naive()
+    if action == "acknowledge" and emergency.status == "notified":
+        on_duty, _reason = _doctor_is_on_emergency_duty(
+            admin_db.session.get(Doctor, doctor_id)
+        )
+        if not on_duty:
+            _end_doctor_emergency_duty(
+                doctor_id,
+                "Assigned doctor went off duty before acknowledging.",
+                actor_type="doctor",
+            )
+            admin_db.session.commit()
+            return redirect(url_for("doctor_notifications"))
+        attempt.status = "responded"
+        attempt.responded_at = now
+        emergency.status = "responded"
+        emergency.responded_at = now
+        emergency.updated_at = now
+        _record_emergency_event(
+            emergency, "responded", "Doctor acknowledged the emergency request.",
+            actor_type="doctor", actor_id=doctor_id,
+        )
+    elif action == "en_route" and emergency.status == "responded":
+        attempt.status = "en_route"
+        emergency.status = "en_route"
+        emergency.updated_at = now
+        _record_emergency_event(
+            emergency, "en_route", "Doctor reported being en route.",
+            actor_type="doctor", actor_id=doctor_id,
+        )
+    elif action == "arrived" and emergency.status in ("responded", "en_route"):
+        attempt.status = "arrived"
+        emergency.status = "arrived"
+        emergency.updated_at = now
+        _record_emergency_event(
+            emergency, "arrived", "Doctor reported arrival; Medicare does not verify physical attendance.",
+            actor_type="doctor", actor_id=doctor_id,
+        )
+    elif action == "handover":
+        _handoff_emergency_request(
+            emergency,
+            "Assigned doctor handed the case to emergency coordination.",
+            actor_type="doctor",
+            actor_id=doctor_id,
+        )
+    elif action == "close" and emergency.status in ("responded", "en_route", "arrived"):
+        attempt.status = "closed"
+        emergency.status = "closed"
+        emergency.closed_at = now
+        emergency.updated_at = now
+        _record_emergency_event(
+            emergency, "closed", "Request closed by the assigned doctor.",
+            actor_type="doctor", actor_id=doctor_id,
+        )
+    else:
+        abort(400)
+    admin_db.session.commit()
+    return redirect(url_for("doctor_view_emergency", request_id=request_id))
 
 
 # ── AJAX: slots for a date (for booking page cards) ──────────────────────────
@@ -7809,6 +9817,78 @@ except Exception as _resume_error:
     app.logger.warning("Verification recovery unavailable: %s", _resume_error)
 
 
+@app.route("/admin/emergency-dispatch")
+@admin_panel_login_required
+def admin_emergency_dispatch():
+    case_statuses = ACTIVE_EMERGENCY_STATUSES + (
+        "escalated", "no_doctor_available", "searching"
+    )
+    cases = admin_db.session.query(EmergencyRequest).filter(
+        EmergencyRequest.status.in_(case_statuses)
+    ).order_by(EmergencyRequest.updated_at.desc()).limit(100).all()
+    case_rows = [
+        (case, admin_db.session.get(Doctor, case.current_doctor_id)
+         if case.current_doctor_id else None)
+        for case in cases
+    ]
+    opted_in = admin_db.session.query(Doctor).filter_by(
+        emergency_duty_opt_in=True
+    ).order_by(Doctor.full_name).all()
+    duty_rows = []
+    for doctor in opted_in:
+        eligible, reason = _doctor_is_on_emergency_duty(doctor)
+        location = admin_db.session.get(DoctorLiveLocation, doctor.id)
+        duty_rows.append({
+            "doctor": doctor,
+            "eligible": eligible,
+            "reason": reason,
+            "location_fresh": _doctor_location_is_fresh(location),
+            "location_updated_at": (
+                local_datetime(location.updated_at)
+                if _doctor_location_is_fresh(location) else None
+            ),
+        })
+    return render_template(
+        "admin/emergency_dispatch.html",
+        case_rows=case_rows,
+        duty_rows=duty_rows,
+        csrf_token=_review_csrf_token(),
+    )
+
+
+@app.route("/admin/emergency/<int:request_id>/reassign", methods=["POST"])
+@admin_panel_login_required
+def admin_reassign_emergency(request_id):
+    if not _valid_review_csrf_token(request.form.get("csrf_token", "")):
+        abort(400)
+    emergency = admin_db.session.query(EmergencyRequest).filter(
+        EmergencyRequest.id == request_id,
+        EmergencyRequest.status.in_(
+            ("escalated", "no_doctor_available", "searching")
+        ),
+    ).with_for_update().first_or_404()
+    emergency.status = "searching"
+    _record_emergency_event(
+        emergency,
+        "searching",
+        "Administrator requested a new search among currently eligible doctors.",
+        actor_type="admin",
+        actor_id=session.get("admin_id"),
+    )
+    sent = _dispatch_emergency_request(
+        emergency,
+        actor_type="admin",
+        actor_id=session.get("admin_id"),
+    )
+    admin_db.session.commit()
+    flash(
+        "The next eligible doctor was notified."
+        if sent else "No eligible doctor with a recent on-duty location is available.",
+        "success" if sent else "warning",
+    )
+    return redirect(url_for("admin_emergency_dispatch"))
+
+
 register_wellness_routes(
     app,
     admin_db,
@@ -7818,6 +9898,16 @@ register_wellness_routes(
     login_required,
     admin_panel_login_required,
 )
+
+
+if not app.extensions.get("emergency_escalation_worker"):
+    escalation_thread = threading.Thread(
+        target=_emergency_escalation_worker,
+        name="emergency-escalation",
+        daemon=True,
+    )
+    escalation_thread.start()
+    app.extensions["emergency_escalation_worker"] = escalation_thread
 
 
 if __name__ == "__main__":

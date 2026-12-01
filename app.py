@@ -83,10 +83,10 @@ app = Flask(__name__)
 app.secret_key = os.environ.get("SESSION_SECRET", "medicare-dev-secret-key-2024")
 
 # ── PostgreSQL database ────────────────────────────────────────────────────────
-DATABASE_URL = os.environ.get("postgresql+psycopg2://medicare_user:me1FtnbBxkrVhvNWsnmZUdhgdLAa0ilm@dpg-dbi0fsjbc2fs739o41f0-a.virginia-postgres.render.com/medicare_user_kcjn")
+DATABASE_URL = os.environ.get("postgresql+psycopg2://postgresql://medicare:6wMWV2uLWN1YcI5YZDsOcoUQUx9yZirN@dpg-dc7agq97lnhs73b2got0-a.virginia-postgres.render.com/medicare_guzl")
 
 app.config["SQLALCHEMY_DATABASE_URI"] = (
-    "postgresql+psycopg2://medicare_user:me1FtnbBxkrVhvNWsnmZUdhgdLAa0ilm@dpg-dbi0fsjbc2fs739o41f0-a.virginia-postgres.render.com:5432/medicare_user_kcjn?sslmode=require"
+    "postgresql+psycopg2://postgresql://medicare:6wMWV2uLWN1YcI5YZDsOcoUQUx9yZirN@dpg-dc7agq97lnhs73b2got0-a.virginia-postgres.render.com/medicare_guzl?sslmode=require"
 )
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 APP_TIMEZONE = ZoneInfo(os.environ.get("APP_TIMEZONE", "Asia/Kolkata"))
@@ -1600,10 +1600,10 @@ ADMIN_DISPLAY = {
 }
 def get_db():
     return psycopg2.connect(
-        host="dpg-dbi0fsjbc2fs739o41f0-a.virginia-postgres.render.com",
-        database="medicare_user_kcjn",
-        user="medicare_user",
-        password="me1FtnbBxkrVhvNWsnmZUdhgdLAa0ilm",
+        host="dpg-dc7agq97lnhs73b2got0-a.virginia-postgres.render.com",
+        database="medicare_guzl",
+        user="medicare",
+        password="6wMWV2uLWN1YcI5YZDsOcoUQUx9yZirN",
         port="5432",
         sslmode="require"
     )

@@ -1,3 +1,12 @@
-# Runtime dependency of Medicare Desktop (Windows 10/11, 64-bit, Python 3.10 - 3.13)
-# PySide6 bundles Qt and Chromium (QtWebEngine); no separate browser or WebView2 install is needed.
-PySide6>=6.8,<6.11
+
+bcrypt
+flask
+flask-mail
+flask-sqlalchemy
+gunicorn
+pillow
+psycopg2-binary
+py-webauthn
+requests
+webauthn
+werkzeug

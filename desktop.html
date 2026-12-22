@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{ theme }}" data-role="{{ role }}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Medicare Workspace</title>
+  <meta name="robots" content="noindex,nofollow">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('workspace.static', filename='css/ws.css') }}">
+</head>
+<body class="desktop-body">
+  <div id="desktop" aria-label="Desktop"></div>
+  <noscript><p style="padding:2rem;color:#fff">Medicare Workspace needs JavaScript.</p></noscript>
+  <script id="ws-boot" type="application/json">{{ boot | tojson }}</script>
+  <script src="{{ url_for('workspace.static', filename='js/ws-core.js') }}"></script>
+  <script src="{{ url_for('workspace.static', filename='js/ws-shell.js') }}"></script>
+  <script src="{{ url_for('workspace.static', filename='js/ws-apps.js') }}"></script>
+  <script src="{{ url_for('workspace.static', filename='js/ws-admin.js') }}"></script>
+  <script src="{{ url_for('workspace.static', filename='js/ws-start.js') }}"></script>
+</body>
+</html>

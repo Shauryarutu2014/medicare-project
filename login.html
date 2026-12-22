@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Medicare Workspace</title>
+  <meta name="robots" content="noindex,nofollow">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('workspace.static', filename='css/ws.css') }}">
+</head>
+<body class="login-body">
+  <main class="login-shell">
+    <section class="login-brand" aria-hidden="true">
+      <img src="{{ url_for('workspace.static', filename='img/medicare-logo.jpg') }}" alt="" class="login-logo">
+      <h1>Medicare Workspace</h1>
+      <p>The internal desktop for Medicare administrators and engineers.</p>
+      <ul>
+        <li><span></span>Role-based admin and engineer desktops</li>
+        <li><span></span>Accounts managed only by your administrators</li>
+        <li><span></span>Every administrative action is recorded</li>
+      </ul>
+    </section>
+    <section class="login-card">
+      <h2>Sign in</h2>
+      <p class="login-sub">Use your official Medicare email address.</p>
+      {% if error %}<div class="login-error" role="alert">{{ error }}</div>{% endif %}
+      <form method="post" action="{{ url_for('workspace.login') }}" autocomplete="on">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <label class="field"><span>Official email</span>
+          <input class="input" type="email" name="email" value="{{ email }}" autocomplete="username" required maxlength="254" autofocus placeholder="name@medicare.com">
+        </label>
+        <label class="field"><span>Password</span>
+          <input class="input" type="password" name="password" autocomplete="current-password" required maxlength="128" placeholder="••••••••••••">
+        </label>
+        <button class="btn btn-primary btn-block" type="submit">Sign in</button>
+      </form>
+      <p class="login-note">Accounts cannot be self-registered. If you need access, contact a Medicare administrator.</p>
+    </section>
+  </main>
+</body>
+</html>

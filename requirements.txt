@@ -10,3 +10,4 @@ py-webauthn
 requests
 webauthn
 werkzeug
+mcp>=2,<3

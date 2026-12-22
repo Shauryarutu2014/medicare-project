@@ -1,5 +1,0 @@
-# Only needed to build the .exe and run the tests - not shipped to users.
--r requirements.txt
-PyInstaller>=6.10,<7
-Pillow>=10.0           # tools/make_assets.py (icon generation)
-pytest>=8.0

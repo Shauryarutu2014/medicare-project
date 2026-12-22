@@ -1,0 +1,13 @@
+# Python virtual environments
+.venv/
+.venv_*/
+venv/
+
+# Python cache files
+__pycache__/
+*.py[cod]
+
+# Build files
+build/
+dist/
+*.spec
